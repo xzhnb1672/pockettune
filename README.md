@@ -19,6 +19,10 @@
 
 <img src="screenshots/home.jpg" width="360" alt="首页">
 
+## 下载
+
+公开版安装包见 [Releases](https://github.com/xzhnb1672/pockettune/releases)。
+
 ## 兼容环境
 
 - Android 10 及以上
