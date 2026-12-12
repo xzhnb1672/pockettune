@@ -1,0 +1,26 @@
+随身听
+=====================
+
+本项目是非官方 Fork / 修改版，基于：
+
+- SPlayer for Android — https://github.com/SPlayer-Dev/SPlayer-for-Android
+- SPlayer（原始项目，作者 imsyy）— https://github.com/imsyy/SPlayer
+
+上游项目与本项目均按 GNU Affero General Public License v3.0（AGPL-3.0）发布。
+原始版权归 imsyy、SPlayer-Dev 及各贡献者所有；本修改版新增的修改由
+xzhnb1672 维护，同样按 AGPL-3.0 发布。
+
+本公开版不附带任何音乐内容、音源插件或“解锁 / VIP”插件。用户自行导入的
+第三方插件由用户自行取得授权并承担相应责任。
+
+主要第三方组件与许可证（以各组件实际 LICENSE 为准）：
+
+- @neteasecloudmusicapienhanced/api — MIT
+- NeteaseCloudMusicApi — MIT
+- @applemusic-like-lyrics/core — AGPL-3.0-only
+- @applemusic-like-lyrics/lyric — AGPL-3.0-only
+- AndroidX Media3 / ExoPlayer — Apache-2.0
+- nodejs-mobile-cordova — MIT
+- 其它 npm 依赖的许可证见各 package 的 LICENSE 文件
+
+本项目不提供、不托管任何音乐作品；歌曲、封面、歌词等内容的版权归各自权利人所有。

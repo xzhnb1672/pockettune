@@ -1,0 +1,79 @@
+// QQ 音乐风格设计令牌
+// 浅色为默认值，深色由 Provider.vue 切换 html.qq-dark 类
+
+:root {
+  // 品牌色
+  --qq-primary: #31c27c;
+  --qq-primary-strong: #2aa66a;
+  --qq-primary-weak: rgba(49, 194, 124, 0.12);
+  --qq-primary-rgb: 49, 194, 124;
+  --qq-on-primary: #ffffff;
+  --qq-image-overlay: rgba(0, 0, 0, 0.62);
+
+  // 中性色（浅色）
+  --qq-bg: #f5f6f8;
+  --qq-surface: #ffffff;
+  --qq-surface-2: #f0f1f3;
+  --qq-text: #111111;
+  --qq-text-2: #666a73;
+  --qq-text-3: #9aa0a8;
+  --qq-divider: rgba(0, 0, 0, 0.06);
+
+  // 中性色（深色）
+  --qq-bg-dark: #121212;
+  --qq-surface-dark: #1c1c1e;
+  --qq-surface-2-dark: #262629;
+  --qq-text-dark: #f2f2f2;
+  --qq-text-2-dark: #a7a7ad;
+  --qq-divider-dark: rgba(255, 255, 255, 0.08);
+
+  // 圆角 / 间距 / 字号
+  --qq-radius-s: 8px;
+  --qq-radius-m: 12px;
+  --qq-radius-l: 16px;
+  --qq-radius-pill: 999px;
+  --qq-gap: 12px;
+  --qq-page-x: 16px;
+  --qq-tabbar-h: 56px;
+  --qq-mini-player-h: 60px;
+
+  --qq-font-title: 20px;
+  --qq-font-section: 16px;
+  --qq-font-body: 14px;
+  --qq-font-caption: 12px;
+
+  // 动效
+  --qq-duration: 0.18s;
+  --qq-ease: ease;
+
+  // 深度改版补充：阴影 / 渐变 / 层级
+  --qq-shadow-card: 0 2px 8px rgba(0, 0, 0, 0.04);
+  --qq-shadow-float: 0 6px 24px rgba(0, 0, 0, 0.12);
+  --qq-shadow-player: 0 10px 40px rgba(0, 0, 0, 0.28);
+  --qq-gradient-primary: linear-gradient(135deg, #31c27c 0%, #22a469 100%);
+  --qq-gradient-fade: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.55) 100%);
+  --qq-player-bg: #0f1112;
+  --qq-radius-xs: 6px;
+  --qq-radius-xl: 24px;
+  --qq-row-h: 56px;
+  --qq-cover-s: 40px;
+  --qq-cover-m: 48px;
+  --qq-cover-l: 64px;
+  --qq-font-weight-title: 700;
+  --qq-font-weight-strong: 600;
+}
+
+// 深色语义别名
+html.qq-dark,
+html.dark,
+html.image {
+  --qq-bg: var(--qq-bg-dark);
+  --qq-surface: var(--qq-surface-dark);
+  --qq-surface-2: var(--qq-surface-2-dark);
+  --qq-text: var(--qq-text-dark);
+  --qq-text-2: var(--qq-text-2-dark);
+  --qq-text-3: #7d7d84;
+  --qq-divider: var(--qq-divider-dark);
+}
+
+@import "./qq-details.scss";

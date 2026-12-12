@@ -1,0 +1,69 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+task.md
+
+node_modules
+.DS_Store
+dist
+dist-ssr
+coverage
+*.local
+out
+.env
+target
+*.node
+
+# Editor directories and files
+.vscode/*
+.vscode
+!.vscode/extensions.json
+.idea
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+.env.development
+.env.production
+
+# Docs
+docs/.vitepress/cache
+docs/.vitepress/dist
+
+# AI
+.trae/*
+.cursor/*
+.claude/*
+
+# 本地调试/验证临时产物（截图、报告、uidump 等，不进入仓库）
+.scratch/
+
+# Gradle / Android Studio
+.gradle/
+android/.gradle/
+android/local.properties
+android/captures/
+android/build/
+android/app/build/
+
+# Android generated assets
+android/app/src/main/assets/public/
+android/app/src/main/assets/www/nodejs-project/
+android/app/src/main/assets/nodejs-mobile-cordova-assets/
+
+# Android signing / outputs
+*.jks
+*.keystore
+key.properties
+*.apk
+*.aab
+*.apks
+
+# GitHub Actions temp release files
+release/

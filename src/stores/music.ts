@@ -1,0 +1,190 @@
+import { defineStore } from "pinia";
+import { Capacitor } from "@capacitor/core";
+import type { SongType } from "@/types/main";
+import { isCapacitorAndroid, isElectron } from "@/utils/env";
+import { cloneDeep } from "lodash-es";
+import { SongLyric } from "@/types/lyric";
+import { sendTaskbarLyrics } from "@/core/player/PlayerIpc";
+
+interface MusicState {
+  playSong: SongType;
+  playPlaylistId: number;
+  songLyric: SongLyric;
+  personalFM: {
+    playIndex: number;
+    list: SongType[];
+  };
+  dailySongsData: {
+    timestamp: number | null;
+    list: SongType[];
+  };
+}
+
+// 默认音乐数据
+const defaultMusicData: SongType = {
+  id: 0,
+  name: "未播放歌曲",
+  artists: "未知歌手",
+  album: "未知专辑",
+  cover: "/images/song.jpg?asset",
+  duration: 0,
+  free: 0,
+  mv: null,
+  type: "song",
+};
+
+let pendingPersistValue: string | null = null;
+let pendingPersistTimer: number | null = null;
+
+const flushPersistValue = () => {
+  if (pendingPersistValue === null) return;
+  localStorage.setItem("music-store", pendingPersistValue);
+  pendingPersistValue = null;
+  pendingPersistTimer = null;
+};
+
+const musicStoreStorage = {
+  getItem: (key: string) => localStorage.getItem(key),
+  setItem: (_key: string, value: string) => {
+    pendingPersistValue = value;
+    if (pendingPersistTimer !== null) return;
+    const ric = (window as Window & { requestIdleCallback?: typeof requestIdleCallback })
+      .requestIdleCallback;
+    if (typeof ric === "function") {
+      ric(flushPersistValue, { timeout: 1000 });
+    }
+    pendingPersistTimer = window.setTimeout(flushPersistValue, 1000);
+  },
+};
+
+window.addEventListener("pagehide", flushPersistValue);
+
+export const useMusicStore = defineStore("music", {
+  state: (): MusicState => ({
+    // 当前播放歌曲
+    playSong: { ...defaultMusicData },
+    // 当前播放歌单
+    playPlaylistId: 0,
+    // 当前歌曲歌词
+    songLyric: {
+      lrcData: [], // 普通歌词
+      yrcData: [], // 逐字歌词
+    },
+    // 私人FM数据
+    personalFM: {
+      playIndex: 0,
+      list: [],
+    },
+    // 每日推荐
+    dailySongsData: {
+      timestamp: null, // 更新时间
+      list: [], // 歌曲数据
+    },
+  }),
+  getters: {
+    // 是否具有歌词
+    isHasLrc(state): boolean {
+      return state.songLyric.lrcData.length > 0 && state.playSong.type !== "radio";
+    },
+    // 是否具有逐字歌词
+    isHasYrc(state): boolean {
+      return state.songLyric.yrcData.length > 0;
+    },
+    // 是否有播放器
+    isHasPlayer(state): boolean {
+      return state.playSong?.id !== 0;
+    },
+    /** 歌曲封面 */
+    songCover(state): string {
+      return resolveCoverForWebView(state.playSong.coverSize?.s || state.playSong.cover);
+    },
+    // 私人FM播放歌曲
+    personalFMSong(state): SongType {
+      return state.personalFM.list?.[state.personalFM.playIndex] || defaultMusicData;
+    },
+  },
+  actions: {
+    /** 重置音乐数据 */
+    resetMusicData() {
+      this.playSong = { ...defaultMusicData };
+      this.playPlaylistId = 0;
+      this.setSongLyric({ lrcData: [], yrcData: [] }, true);
+      if (isElectron) {
+        window.electron.ipcRenderer.send("play-song-change", null);
+      }
+    },
+    /**
+     * 设置/更新歌曲歌词数据
+     * @param updates 部分或完整歌词数据
+     * @param replace 是否覆盖（true：用提供的数据覆盖并为缺省字段置空；false：合并更新）
+     */
+    setSongLyric(updates: Partial<SongLyric>, replace: boolean = false) {
+      if (replace) {
+        this.songLyric = {
+          lrcData: updates.lrcData ?? [],
+          yrcData: updates.yrcData ?? [],
+        };
+      } else {
+        this.songLyric = {
+          lrcData: updates.lrcData ?? this.songLyric.lrcData,
+          yrcData: updates.yrcData ?? this.songLyric.yrcData,
+        };
+      }
+      // 更新歌词窗口数据
+      if (isElectron) {
+        // 桌面歌词
+        window.electron.ipcRenderer.send(
+          "play-lyric-change",
+          cloneDeep({
+            songId: this.playSong?.id,
+            lyricLoading: false,
+            lrcData: this.songLyric.lrcData ?? [],
+            yrcData: this.songLyric.yrcData ?? [],
+          }),
+        );
+        // 状态栏歌词
+        sendTaskbarLyrics(this.songLyric);
+      }
+      // Android 悬浮歌词同步
+      if (isCapacitorAndroid) {
+        import("@/core/player/PlayerController").then(({ usePlayerController }) => {
+          try {
+            const player = usePlayerController();
+            player.syncFloatingLyricData();
+          } catch (error) {
+            console.warn("同步 Android 悬浮歌词失败:", error);
+          }
+        });
+      }
+    },
+    // 获取歌曲封面
+    getSongCover(size: "s" | "m" | "l" | "xl" | "cover" = "s") {
+      return resolveCoverForWebView(
+        size === "cover"
+          ? this.playSong.cover
+          : this.playSong.coverSize?.[size] || this.playSong.cover,
+      );
+    },
+  },
+  // 持久化
+  // songLyric 不进持久化：YRC/TTML 逐字歌词序列化可达 100-500KB，
+  // 每次切歌 setSongLyric 都会触发同步 localStorage 写入，手机 WebView 上单次 50-200ms 阻塞主线程，
+  // 进度事件与 UI 交互全被锁住。歌词随播放重新拉取/缓存，无需持久化。
+  persist: {
+    key: "music-store",
+    storage: musicStoreStorage,
+    pick: ["playSong", "playPlaylistId", "personalFM", "dailySongsData"],
+  },
+});
+
+const resolveCoverForWebView = (url?: string) => {
+  if (!url) return "";
+  if (url.startsWith("http:")) return url.replace(/^http:/, "https:");
+  if (!isCapacitorAndroid || (!url.startsWith("file://") && !url.startsWith("content://")))
+    return url;
+  try {
+    return Capacitor.convertFileSrc(url);
+  } catch {
+    return url;
+  }
+};

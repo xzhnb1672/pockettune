@@ -1,0 +1,55 @@
+// QQ 音乐风格全局细节（弹窗 / 反馈 / 滚动条 / 空状态）
+// 只做低风险的外观统一，不改变布局与交互
+
+// 弹层 / 卡片圆角与阴影
+.n-modal .n-card,
+.n-dialog {
+  border-radius: var(--qq-radius-l, 16px);
+}
+
+.n-popover,
+.n-dropdown-menu {
+  border-radius: var(--qq-radius-m, 12px);
+  box-shadow: var(--qq-shadow-float, 0 6px 24px rgba(0, 0, 0, 0.12));
+}
+
+.n-message {
+  border-radius: var(--qq-radius-pill, 999px);
+  box-shadow: var(--qq-shadow-float, 0 6px 24px rgba(0, 0, 0, 0.12));
+  padding: 8px 18px;
+}
+
+.n-notification {
+  border-radius: var(--qq-radius-m, 12px);
+}
+
+// 空状态统一
+.n-empty {
+  --n-icon-color: var(--qq-text-3, #9aa0a8);
+  --n-text-color: var(--qq-text-3, #9aa0a8);
+  .n-empty__description {
+    font-size: var(--qq-font-caption, 12px);
+  }
+}
+
+// 细滚动条
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 0, 0, 0.18) transparent;
+  &::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+  }
+  &::-webkit-scrollbar-thumb {
+    background: rgba(0, 0, 0, 0.18);
+    border-radius: 999px;
+  }
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+// 主按钮统一绿色胶囊
+.n-button--primary-type.n-button--secondary-type {
+  border-radius: var(--qq-radius-pill, 999px);
+}

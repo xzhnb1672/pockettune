@@ -1,0 +1,285 @@
+// QQ 音乐风格通用样式
+// 所有颜色优先读取 --qq-* 令牌，未定义时回退到项目现有主题变量或安全默认值
+
+// 多行截断
+@mixin qq-line-clamp($lines: 2) {
+  display: -webkit-box;
+  overflow: hidden;
+  word-break: break-word;
+  overflow-wrap: break-word;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: $lines;
+  line-clamp: $lines;
+}
+
+// 单行截断
+@mixin qq-ellipsis {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+// 页面标题 / 操作区
+@mixin qq-page-header {
+  .title {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    margin: 8px 0 16px;
+    line-height: 1.2;
+
+    .keyword {
+      font-size: var(--qq-font-title, 20px);
+      font-weight: var(--qq-font-weight-title, 700);
+      letter-spacing: -0.2px;
+    }
+
+    .status,
+    .size {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: var(--qq-font-caption, 12px);
+      color: var(--qq-text-2, inherit);
+      opacity: 0.72;
+
+      .item {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+    }
+  }
+
+  .menu {
+    margin-bottom: 12px;
+    gap: 8px;
+
+    .n-button,
+    :deep(.n-button) {
+      height: 36px;
+      border-radius: var(--qq-radius-pill, 999px);
+    }
+
+    .search,
+    .folder-select {
+      height: 36px !important;
+      border-radius: var(--qq-radius-pill, 999px);
+    }
+  }
+}
+
+// 主按钮 QQ 绿
+@mixin qq-primary-button {
+  :deep(.n-button--primary-type) {
+    --n-color: var(--qq-primary, #31c27c);
+    --n-color-hover: var(--qq-primary-strong, #2aa66a);
+    --n-color-pressed: var(--qq-primary-strong, #2aa66a);
+    --n-color-focus: var(--qq-primary, #31c27c);
+    --n-text-color: #ffffff;
+    --n-text-color-hover: #ffffff;
+    --n-text-color-pressed: #ffffff;
+    --n-text-color-focus: #ffffff;
+    --n-border: none;
+    --n-border-hover: none;
+    --n-border-pressed: none;
+    --n-border-focus: none;
+  }
+}
+
+// 胶囊按钮：统一圆角与内容截断
+@mixin qq-pill-buttons {
+  :deep(.n-button) {
+    border-radius: var(--qq-radius-pill, 999px);
+    font-weight: var(--qq-font-weight-strong, 600);
+
+    :deep(.n-button__content) {
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+  }
+}
+
+// 手机端歌曲列表行（56px 固定行高，与虚拟滚动 itemHeight 一致）
+@mixin qq-song-row {
+  box-sizing: border-box;
+  height: var(--qq-row-h, 56px);
+  min-height: var(--qq-row-h, 56px);
+  overflow: hidden;
+
+  .song-content {
+    box-sizing: border-box;
+    height: 100%;
+    padding: 4px 12px;
+    border: none;
+    border-radius: 0;
+    background-color: transparent;
+
+    &.play {
+      border: none;
+      background-color: var(--qq-primary-weak, rgba(49, 194, 124, 0.12));
+    }
+
+    &:hover {
+      border-color: transparent;
+      background-color: rgba(128, 128, 128, 0.08);
+    }
+  }
+
+  .num {
+    width: 28px;
+    min-width: 28px;
+    margin-right: 6px;
+
+    .n-text {
+      font-size: 12px;
+      font-weight: 500;
+      opacity: 0.55;
+    }
+
+    .n-icon {
+      color: var(--qq-primary, var(--primary-hex, #31c27c));
+    }
+  }
+
+  .title {
+    padding: 0 10px 0 0;
+    min-width: 0;
+
+    .cover {
+      width: var(--qq-cover-m, 48px);
+      height: var(--qq-cover-m, 48px);
+      min-width: var(--qq-cover-m, 48px);
+      margin-right: 10px;
+      border-radius: var(--qq-radius-s, 8px);
+      overflow: hidden;
+      background-color: var(--qq-surface-2, rgba(128, 128, 128, 0.08));
+    }
+
+    .info {
+      min-width: 0;
+
+      .name {
+        font-size: var(--qq-font-body, 14px);
+        font-weight: 500;
+        line-height: 1.3;
+      }
+
+      .desc {
+        margin-top: 2px;
+        font-size: var(--qq-font-caption, 12px);
+        line-height: 1.25;
+        color: var(--qq-text-2, inherit);
+        opacity: 0.85;
+      }
+    }
+  }
+
+  .actions {
+    width: 32px;
+
+    .n-icon {
+      color: var(--qq-text-3, rgba(128, 128, 128, 0.75));
+    }
+  }
+
+  .meta {
+    display: none;
+  }
+}
+
+// 圆角卡片：封面阴影 + 两行标题
+@mixin qq-cover-card {
+  border-radius: var(--qq-radius-m, 12px);
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
+
+  .cover {
+    border-radius: var(--qq-radius-m, 12px);
+    box-shadow: var(--qq-shadow-card, 0 2px 8px rgba(0, 0, 0, 0.04));
+    transition:
+      transform 0.2s ease,
+      box-shadow 0.2s ease;
+  }
+
+  .cover-data .name {
+    @include qq-line-clamp(2);
+    font-size: var(--qq-font-body, 14px);
+    font-weight: 500;
+    line-height: 1.35;
+  }
+
+  @media (hover: hover) {
+    &:hover {
+      .cover {
+        box-shadow: var(--qq-shadow-float, 0 6px 24px rgba(0, 0, 0, 0.12));
+      }
+    }
+  }
+}
+
+// 详情页头图：模糊封面背景铺底，内容浮在其上
+@mixin qq-detail-hero {
+  overflow: hidden;
+  border-radius: 0 0 var(--qq-radius-l, 16px) var(--qq-radius-l, 16px);
+
+  > .qq-hero-backdrop {
+    display: block;
+  }
+
+  > .cover,
+  > .data {
+    position: relative;
+    z-index: 1;
+  }
+}
+
+// 头图上的文字反白
+@mixin qq-detail-hero-text {
+  .name,
+  .name-text {
+    color: rgba(255, 255, 255, 0.96);
+    text-shadow: 0 1px 8px rgba(0, 0, 0, 0.28);
+  }
+
+  .name-alias,
+  .description,
+  .identify,
+  .meta,
+  .meta .n-text {
+    color: rgba(255, 255, 255, 0.72);
+  }
+
+  .meta .n-icon {
+    color: rgba(255, 255, 255, 0.72);
+  }
+}
+
+// 吸顶分组/列表标题
+@mixin qq-sticky-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background-color: var(--qq-bg, var(--background-hex));
+}
+
+// 分类 / 筛选胶囊
+@mixin qq-chip {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: var(--qq-radius-pill, 999px);
+  font-size: var(--qq-font-caption, 12px);
+  line-height: 30px;
+  color: var(--qq-text-2, inherit);
+  background-color: var(--qq-surface-2, rgba(128, 128, 128, 0.08));
+  transition:
+    color 0.2s ease,
+    background-color 0.2s ease;
+
+  &.active {
+    color: var(--qq-on-primary, #ffffff);
+    background-color: var(--qq-primary, #31c27c);
+  }
+}
