@@ -1,7 +1,7 @@
 {
   "name": "pockettune",
   "productName": "随身听",
-  "version": "3.0.0-rc.8",
+  "version": "3.0.0-rc.9",
   "packageManager": "pnpm@10.28.1",
   "description": "随身听（PocketTune）— 基于 SPlayer 的 Android 音乐播放器修改版",
   "main": "./out/main/index.js",
