@@ -313,9 +313,9 @@ const toLikedSong = (item: Record<string, any>): LikedSong | null => {
 
   const qualityHashes: Record<string, string> = {};
   if (hash) qualityHashes["128"] = hash;
-  const hq = pickText(item["320hash"], item.hq_hash);
-  const sq = pickText(item.sqhash, item.flac_hash);
-  const hires = pickText(item.hires_hash);
+  const hq = pickText(item.hash_320, item["320hash"], item.hq_hash);
+  const sq = pickText(item.hash_flac, item.sqhash, item.flac_hash);
+  const hires = pickText(item.hash_hires);
   if (hq) qualityHashes["320"] = hq;
   if (sq) qualityHashes.sq = sq;
   if (hires) qualityHashes.hires = hires;
@@ -326,13 +326,17 @@ const toLikedSong = (item: Record<string, any>): LikedSong | null => {
     .filter(Boolean);
 
   return {
-    id: Number(item.audio_id) || (hash ? stableNumericId(hash) : stableNumericId(name + artist)),
+    id:
+      Number(item.audio_id) ||
+      Number(item.mixsongid) ||
+      Number(item.album_audio_id) ||
+      (hash ? stableNumericId(hash) : stableNumericId(name + artist)),
     hash,
     name,
     artists,
     album: pickText(item.album_name, item.albumname, item.album, item.AlbumName),
     cover: pickCover(item),
-    duration: parseDuration(item.timelen ?? item.duration ?? item.Duration),
+    duration: parseDuration(item.timelen ?? item.time_length ?? item.duration ?? item.Duration),
     qualityHashes,
   };
 };
@@ -393,6 +397,75 @@ const fetchLikedTracks = async (account: AccountSession): Promise<LikedSong[]> =
     }
   }
   return songs;
+};
+
+/* ------------------------------------------------------------------ */
+/* 每日推荐 / 推荐歌单                                                 */
+/* ------------------------------------------------------------------ */
+
+/** 每日推荐：有账号时带 Cookie 走个性化，无账号返回匿名通用推荐 */
+const fetchEverydayRecommend = async (
+  account?: AccountSession,
+): Promise<{ songs: LikedSong[]; personalized: boolean }> => {
+  const userid = account?.userid ?? "0";
+  const headers: Record<string, string> = { "x-router": "everydayrec.service.kugou.com" };
+  if (account) headers.Cookie = `token=${account.token}; userid=${account.userid}`;
+  const json = await requestKugou(GATEWAY_ORIGIN, "/everyday_song_recommend", {
+    method: "POST",
+    // token 只放 Cookie 头，避免出现在 URL query / 上游访问日志里
+    params: { platform: "android", userid },
+    data: { platform: "android", userid },
+    encrypt: "android",
+    headers,
+  });
+  const tracks = extractTracks(json);
+  const songs = tracks
+    .map(toLikedSong)
+    .filter((song): song is LikedSong => Boolean(song));
+  return { songs, personalized: Boolean(account) };
+};
+
+interface RecommendPlaylist {
+  id: string;
+  name: string;
+  cover: string;
+  playCount: number;
+}
+
+/** 推荐歌单（每日推荐主题列表）；匿名也可用 */
+const fetchRecommendPlaylists = async (account?: AccountSession): Promise<RecommendPlaylist[]> => {
+  const userid = account?.userid ?? "0";
+  const json = await requestKugou(GATEWAY_ORIGIN, "/v2/getthemelist", {
+    method: "POST",
+    params: { platform: "android", userid },
+    data: {
+      platform: "android",
+      clientver: CLIENT_VER,
+      clienttime: Date.now(),
+      area_code: 1,
+      module_id: 1,
+      userid,
+    },
+    encrypt: "android",
+    headers: { "x-router": "everydayrec.service.kugou.com" },
+  });
+  const themeList = json?.data?.theme_list;
+  const result: RecommendPlaylist[] = [];
+  if (Array.isArray(themeList)) {
+    for (const item of themeList) {
+      if (!item || typeof item !== "object") continue;
+      const id = pickText(item.id);
+      const name = pickText(item.title, item.name);
+      if (!id || !name) continue;
+      result.push({
+        id,
+        name,
+        cover: pickCover(item),
+        playCount: Number(item.play_count ?? item.playcount ?? item.visitnum ?? 0) || 0,
+      });
+    }
+  }
+  return result;
 };
 
 const createQr = async (): Promise<RouteResult> => {
@@ -511,6 +584,17 @@ export const handleKugouRoute = async (
       const songs = await fetchLikedTracks(account);
       return { status: 200, body: { songs, count: songs.length } };
     }
+    if (pathname === "/api/kugou/recommend/daily" && method === "GET") {
+      // 无 session / 无效 session 都回退匿名推荐，不返回 401
+      const account = getAccount(resolveSessionId(query, headers));
+      const { songs, personalized } = await fetchEverydayRecommend(account ?? undefined);
+      return { status: 200, body: { code: 0, songs, count: songs.length, personalized } };
+    }
+    if (pathname === "/api/kugou/recommend/playlists" && method === "GET") {
+      const account = getAccount(resolveSessionId(query, headers));
+      const list = await fetchRecommendPlaylists(account ?? undefined);
+      return { status: 200, body: { code: 0, list } };
+    }
     return { status: 404, body: { error: "API not found" } };
   } catch (error) {
     // 只记录错误类型，不输出凭证或 Cookie
@@ -535,6 +619,8 @@ export const registerKugouRoutes = (server: FastifyInstance) => {
     { path: "/api/kugou/me", method: "GET" },
     { path: "/api/kugou/logout", method: "POST" },
     { path: "/api/kugou/liked", method: "GET" },
+    { path: "/api/kugou/recommend/daily", method: "GET" },
+    { path: "/api/kugou/recommend/playlists", method: "GET" },
   ];
   for (const route of routes) {
     server.route({

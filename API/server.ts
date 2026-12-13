@@ -11,6 +11,8 @@ import {
   getSessionMe,
   logoutSession,
   getLikedSongs,
+  getRecommendSongs,
+  getRecommendPlaylists,
 } from "./qqmusic";
 import { registerKugouRoutes } from "./kugou";
 
@@ -224,6 +226,8 @@ export const createStandaloneApiServer = async () => {
         "GET /api/qqmusic/me?session=<id>",
         "POST /api/qqmusic/logout",
         "GET /api/qqmusic/liked?session=<id>",
+        "GET /api/qqmusic/recommend/daily?session=<id>",
+        "GET /api/qqmusic/recommend/playlists?session=<id>&limit=12",
       ],
     };
   });
@@ -297,6 +301,34 @@ export const createStandaloneApiServer = async () => {
       return reply.status(status).send({ code: -1, error: (error as Error)?.message || String(error) });
     }
   });
+
+  server.get("/api/qqmusic/recommend/daily", async (request: FastifyRequest, reply: FastifyReply) => {
+    const session = getSessionId(request);
+    try {
+      // session 可为空：匿名通用推荐，不返回 401
+      const result = await getRecommendSongs(session || undefined);
+      return reply.send({ code: 0, ...result });
+    } catch (error: unknown) {
+      server.log.warn({ err: error }, "QQ 拉取每日推荐失败");
+      return reply.status(502).send({ code: -1, error: (error as Error)?.message || String(error) });
+    }
+  });
+
+  server.get(
+    "/api/qqmusic/recommend/playlists",
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const query = (request.query as Record<string, unknown>) ?? {};
+      const limit = Math.max(1, Math.min(30, Number(query.limit) || 12));
+      const session = getSessionId(request);
+      try {
+        const result = await getRecommendPlaylists(session || undefined, limit);
+        return reply.send({ code: 0, ...result });
+      } catch (error: unknown) {
+        server.log.warn({ err: error }, "QQ 拉取推荐歌单失败");
+        return reply.status(502).send({ code: -1, error: (error as Error)?.message || String(error) });
+      }
+    },
+  );
 
   return server;
 };

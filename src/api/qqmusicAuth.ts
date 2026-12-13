@@ -97,6 +97,14 @@ export interface QQLikedResponse {
   cached?: boolean;
 }
 
+export interface QQRecommendDailyResponse {
+  code: number;
+  songs: SongType[];
+  total: number;
+  personalized: boolean;
+  cached?: boolean;
+}
+
 /** 获取登录二维码（返回会话 id 与二维码图片 data URL） */
 export const qqGetQr = (): Promise<QQGetQrResponse> => get<QQGetQrResponse>("/qr");
 
@@ -129,3 +137,7 @@ export const qqLogout = (session: string): Promise<{ code: number }> =>
 /** 拉取“我喜欢”歌曲 */
 export const qqLiked = (session: string): Promise<QQLikedResponse> =>
   get<QQLikedResponse>("/liked", { session });
+
+/** 拉取每日推荐（无 session 时服务端返回匿名推荐） */
+export const qqRecommendDaily = (session: string): Promise<QQRecommendDailyResponse> =>
+  get<QQRecommendDailyResponse>("/recommend/daily", { session });

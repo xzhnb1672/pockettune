@@ -6,6 +6,7 @@ import {
   qqMe,
   qqLogout,
   qqLiked,
+  qqRecommendDaily,
   type QQCheckStatus,
 } from "@/api/qqmusicAuth";
 
@@ -22,6 +23,12 @@ interface QQMusicState {
   likedSongs: SongType[];
   /** 正在拉取喜欢歌曲 */
   likedLoading: boolean;
+  /** 每日推荐歌曲 */
+  dailySongs: SongType[];
+  /** 每日推荐更新时间 */
+  dailyUpdatedAt: number | null;
+  /** 正在拉取每日推荐 */
+  dailyLoading: boolean;
   /** 正在检查扫码状态 */
   checking: boolean;
   /** 二维码图片 data URL */
@@ -44,6 +51,9 @@ export const useQQMusicStore = defineStore("qqmusic", {
     uin: "",
     likedSongs: [],
     likedLoading: false,
+    dailySongs: [],
+    dailyUpdatedAt: null,
+    dailyLoading: false,
     checking: false,
     qrImage: "",
     qrStatus: "waiting",
@@ -154,6 +164,31 @@ export const useQQMusicStore = defineStore("qqmusic", {
       }
     },
     /**
+     * 拉取每日推荐（6 小时内命中本地缓存）
+     */
+    async loadDaily(force = false) {
+      if (!this.loggedIn || !this.session) return;
+      if (
+        !force &&
+        this.dailySongs.length > 0 &&
+        this.dailyUpdatedAt &&
+        Date.now() - this.dailyUpdatedAt < 6 * 3600 * 1000
+      ) {
+        return;
+      }
+      if (this.dailyLoading) return;
+      this.dailyLoading = true;
+      try {
+        const res = await qqRecommendDaily(this.session);
+        this.dailySongs = res.songs ?? [];
+        this.dailyUpdatedAt = Date.now();
+      } catch (error) {
+        console.warn("拉取 QQ 每日推荐失败:", error);
+      } finally {
+        this.dailyLoading = false;
+      }
+    },
+    /**
      * 退出登录
      */
     async logout() {
@@ -177,6 +212,8 @@ export const useQQMusicStore = defineStore("qqmusic", {
       this.nickname = "";
       this.uin = "";
       this.likedSongs = [];
+      this.dailySongs = [];
+      this.dailyUpdatedAt = null;
       this.qrImage = "";
       this.qrStatus = "waiting";
       this.qrMessage = "";

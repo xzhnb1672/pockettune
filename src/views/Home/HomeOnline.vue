@@ -1,11 +1,11 @@
 <template>
   <div class="home-online">
     <template v-if="!isPhone">
-      <div v-if="isLogin()" class="main-rec">
+      <div v-if="anyLoggedIn" class="main-rec">
         <div class="main-rec-grid">
           <n-flex :size="20" class="rec-list" justify="space-between" vertical>
             <SongListCard
-              :data="musicStore.dailySongsData.list"
+              :data="dailyList"
               :title="dailySongsTitle"
               :height="90"
               description="根据你的音乐口味 · 每日更新"
@@ -14,6 +14,7 @@
               @click="router.push({ name: 'daily-songs' })"
             />
             <SongListCard
+              v-if="isLogin()"
               :data="likeSongsCache"
               :height="90"
               title="我喜欢的音乐"
@@ -23,7 +24,7 @@
               @click="router.push({ name: 'like-songs' })"
             />
           </n-flex>
-          <PersonalFM />
+          <PersonalFM v-if="isLogin()" />
         </div>
       </div>
 
@@ -142,7 +143,13 @@
 <script setup lang="ts">
 import type { ArtistType, CoverType } from "@/types/main";
 import { NText } from "naive-ui";
-import { useDataStore, useMusicStore, useSettingStore } from "@/stores";
+import {
+  useDataStore,
+  useMusicStore,
+  useSettingStore,
+  useQQMusicStore,
+  useKugouStore,
+} from "@/stores";
 import { useDevice } from "@/composables/useDevice";
 import { newAlbumsAll, personalized, radarPlaylist, topArtists } from "@/api/rec";
 import { allMv } from "@/api/video";
@@ -181,7 +188,33 @@ const router = useRouter();
 const dataStore = useDataStore();
 const musicStore = useMusicStore();
 const settingStore = useSettingStore();
+const qqStore = useQQMusicStore();
+const kugouStore = useKugouStore();
 const { isPhone } = useDevice();
+
+// 任一平台登录即可展示顶部推荐区（网易云 > QQ > 酷狗）
+const anyLoggedIn = computed(
+  () => isLogin() > 0 || qqStore.loggedIn || kugouStore.loggedIn,
+);
+const dailyPlatform = computed<"netease" | "qq" | "kugou" | null>(() => {
+  if (isLogin() > 0) return "netease";
+  if (qqStore.loggedIn) return "qq";
+  if (kugouStore.loggedIn) return "kugou";
+  return null;
+});
+// 与 DailySongs 相同的日推取数口径
+const dailyList = computed(() => {
+  switch (dailyPlatform.value) {
+    case "netease":
+      return musicStore.dailySongsData.list;
+    case "qq":
+      return qqStore.dailySongs;
+    case "kugou":
+      return kugouStore.dailySongs;
+    default:
+      return [];
+  }
+});
 
 // 首页「我喜欢的音乐」卡片：仅展示归属当前用户的缓存，避免切号后串号
 const likeSongsCache = computed(() => {
@@ -528,16 +561,28 @@ const getAllRecData = async () => {
   }
 };
 
+// 第三方平台日推：仅 QQ / 酷狗需要主动拉取（网易云由登录同步流程负责）
+const loadDailyCard = () => {
+  if (dailyPlatform.value === "qq") void qqStore.loadDaily();
+  else if (dailyPlatform.value === "kugou") void kugouStore.loadDaily();
+};
+
 onActivated(() => {
   getAllRecData();
   startBanner();
+  loadDailyCard();
 });
 
 onDeactivated(stopBanner);
 
-onMounted(() => {
+onMounted(async () => {
   getAllRecData();
   startBanner();
+  // 刷新后第三方平台登录态需重新校验，顶部卡片才能正确显示
+  if (!(isLogin() > 0)) {
+    await Promise.allSettled([qqStore.restore(), kugouStore.restore()]);
+  }
+  loadDailyCard();
 });
 
 onUnmounted(() => {

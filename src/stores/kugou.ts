@@ -4,6 +4,7 @@ import {
   getKugouLiked,
   getKugouMe,
   getKugouQr,
+  getKugouRecommendDaily,
   logoutKugou,
   type KugouLikedSong,
   type KugouQrResult,
@@ -61,6 +62,12 @@ interface KugouState {
   userid: string | null;
   likedSongs: SongType[];
   loading: boolean;
+  /** 每日推荐歌曲 */
+  dailySongs: SongType[];
+  /** 每日推荐更新时间 */
+  dailyUpdatedAt: number | null;
+  /** 正在拉取每日推荐 */
+  dailyLoading: boolean;
   error: string;
   /** 冷启动恢复时发现服务端会话已失效（用于提示重新登录，不持久化） */
   sessionExpired: boolean;
@@ -77,6 +84,9 @@ export const useKugouStore = defineStore("kugou", {
     userid: null,
     likedSongs: [],
     loading: false,
+    dailySongs: [],
+    dailyUpdatedAt: null,
+    dailyLoading: false,
     error: "",
     sessionExpired: false,
   }),
@@ -180,6 +190,30 @@ export const useKugouStore = defineStore("kugou", {
       }
     },
 
+    /** 拉取每日推荐（6 小时内命中本地缓存） */
+    async loadDaily(force = false) {
+      if (!this.loggedIn || !this.session) return;
+      if (
+        !force &&
+        this.dailySongs.length > 0 &&
+        this.dailyUpdatedAt &&
+        Date.now() - this.dailyUpdatedAt < 6 * 3600 * 1000
+      ) {
+        return;
+      }
+      if (this.dailyLoading) return;
+      this.dailyLoading = true;
+      try {
+        const result = await getKugouRecommendDaily(this.session);
+        this.dailySongs = (result.songs ?? []).map(toSong);
+        this.dailyUpdatedAt = Date.now();
+      } catch (error) {
+        console.warn("拉取酷狗每日推荐失败:", error);
+      } finally {
+        this.dailyLoading = false;
+      }
+    },
+
     /** 退出登录 */
     async logout() {
       const session = this.session;
@@ -211,6 +245,8 @@ export const useKugouStore = defineStore("kugou", {
       this.loggedIn = false;
       this.nickname = "";
       this.userid = null;
+      this.dailySongs = [];
+      this.dailyUpdatedAt = null;
       writeStorage(SESSION_KEY, "");
     },
   },

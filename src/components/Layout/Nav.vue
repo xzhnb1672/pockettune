@@ -42,14 +42,14 @@
         <n-dropdown :options="setOptions" trigger="click" @select="setSelect">
           <n-button :focusable="false" title="设置" tertiary circle>
             <template #icon>
-              <SvgIcon name="Settings" />
+              <SvgIcon name="Settings" :color="isPhone ? 'var(--qq-primary)' : undefined" />
             </template>
           </n-button>
         </n-dropdown>
         <!-- 移动端菜单 -->
         <n-button v-if="isPhone" :focusable="false" tertiary circle @click="showAside = !showAside">
           <template #icon>
-            <SvgIcon name="Menu" />
+            <SvgIcon name="Menu" color="var(--qq-primary)" />
           </template>
         </n-button>
         <n-drawer v-model:show="showAside" :width="240" placement="left">
@@ -557,6 +557,26 @@ onMounted(async () => {
       width: 34px;
       height: 34px;
       flex-shrink: 0;
+    }
+
+    // 手机端设置/菜单按钮：去掉黑白圆盘，改轻量透明样式
+    :deep(.n-button) {
+      background-color: transparent;
+      border: none;
+      box-shadow: none;
+      --n-color: transparent;
+      --n-color-hover: rgba(var(--text-color), 0.06);
+      --n-color-pressed: rgba(var(--text-color), 0.1);
+      --n-color-focus: transparent;
+      --n-border: none;
+      --n-border-hover: none;
+      --n-border-pressed: none;
+      --n-border-focus: none;
+      --n-text-color: var(--primary-hex);
+      --n-text-color-hover: var(--primary-hex);
+      --n-text-color-pressed: var(--primary-hex);
+      --n-text-color-focus: var(--primary-hex);
+      --n-ripple-color: rgba(var(--text-color), 0.1);
     }
   }
 

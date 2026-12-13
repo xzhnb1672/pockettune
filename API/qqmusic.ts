@@ -42,7 +42,7 @@ const CLEAN_INTERVAL = 5 * 60 * 1000;
 
 type CookieJar = Record<string, string>;
 
-interface QQLikedSong {
+export interface QQLikedSong {
   id: number;
   qqId: number;
   name: string;
@@ -76,6 +76,8 @@ interface QQSession {
   likedDissId: string;
   /** 我喜欢歌曲缓存（同一会话内短时复用） */
   likedCache: { songs: QQLikedSong[]; updatedAt: number } | null;
+  /** 每日推荐缓存（同一会话内短时复用） */
+  recommendCache?: { songs: QQLikedSong[]; personalized: boolean; updatedAt: number } | null;
 }
 
 export type QQCheckStatus =
@@ -2123,7 +2125,7 @@ interface QQSongItem {
   albumname?: string;
   interval?: number;
   strMediaMid?: string;
-  pay?: { payplay?: number };
+  pay?: { payplay?: number; pay_play?: number };
 }
 
 const QQ_COVER = (mid: string, size: number): string =>
@@ -2164,7 +2166,8 @@ const mapQQSong = (item: QQSongItem): QQLikedSong => {
       xl: QQ_COVER(albumMid, 800),
     },
     duration: Number(item.interval || 0) * 1000,
-    free: item.pay?.payplay === 1 ? 1 : 0,
+    // “我喜欢”接口用 payplay，CgiGetTrackInfo 用 pay_play，两者都要兼容
+    free: item.pay?.payplay === 1 || item.pay?.pay_play === 1 ? 1 : 0,
     mv: null,
     type: "song",
     source: "qqmusic",
@@ -2243,6 +2246,278 @@ export const getLikedSongs = async (
 
   session.likedCache = { songs, updatedAt: now };
   return { songs, total: songs.length, cached: false };
+};
+
+/* ------------------------------------------------------------------ */
+/* 每日推荐 / 推荐歌单                                                 */
+/* ------------------------------------------------------------------ */
+
+const QQ_CGI_BASE_PARAMS =
+  "loginUin=0&hostUin=0&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=wk_v15.json&needNewCode=0";
+const QQ_BROWSER_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
+/** 以 GET + data 参数调用 musicu.fcg（与 QQ 网页推荐流一致，兼容度最高） */
+const requestQqMusicuGet = async (
+  payload: Record<string, unknown>,
+  cookie?: string,
+): Promise<any> => {
+  const url = `https://u.y.qq.com/cgi-bin/musicu.fcg?${QQ_CGI_BASE_PARAMS}&data=${encodeURIComponent(
+    JSON.stringify(payload),
+  )}`;
+  const headers: Record<string, string> = {
+    "User-Agent": QQ_BROWSER_UA,
+    Referer: "https://y.qq.com/",
+  };
+  if (cookie) headers.Cookie = cookie;
+  const response = await httpRequest(url, { headers });
+  return JSON.parse(response.body.toString("utf8"));
+};
+
+const QQ_AUTH_ERROR_CODES = new Set([1000, 104400, 104401, 500003]);
+
+interface QQFeedCard {
+  type?: number | string;
+  id?: string | number;
+  title?: string;
+  cover?: string;
+  cnt?: number;
+  miscellany?: { dirid?: string | number };
+}
+
+/** 递归扫描 v_shelf，取出歌曲卡（200）与歌单卡（500/700） */
+const extractQqFeedCards = (data: any): QQFeedCard[] => {
+  const cards: QQFeedCard[] = [];
+  const walk = (node: any) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      node.forEach(walk);
+      return;
+    }
+    const type = Number(node.type);
+    if ((type === 200 || type === 500 || type === 700) && node.id !== undefined) {
+      cards.push(node as QQFeedCard);
+    }
+    for (const key of Object.keys(node)) walk(node[key]);
+  };
+  walk(data?.v_shelf);
+  return cards;
+};
+
+const buildQqFeedPayload = () => ({
+  comm: { cv: 1602, ct: 20 },
+  req_0: {
+    module: "music.recommend.RecommendFeed",
+    method: "get_recommend_feed",
+    param: { direction: 0, page: 1, s_num: 0, v_cache: [] },
+  },
+});
+
+/** 拉推荐流；带 Cookie 时尝试个性化，失败自动回退匿名通用推荐 */
+const fetchQqRecommendFeed = async (
+  cookie?: string,
+): Promise<{ cards: QQFeedCard[]; personalized: boolean }> => {
+  if (cookie) {
+    try {
+      const json = await requestQqMusicuGet(buildQqFeedPayload(), cookie);
+      const code = Number(json?.req_0?.code ?? json?.code ?? 0);
+      if (!QQ_AUTH_ERROR_CODES.has(code) && json?.req_0?.data) {
+        const cards = extractQqFeedCards(json.req_0.data);
+        // 个性化流偶尔只返回歌单/播客卡，没有歌曲卡时也回退匿名推荐
+        if (cards.some((card) => Number(card.type) === 200)) {
+          return { cards, personalized: true };
+        }
+      }
+    } catch {
+      // 忽略，回退匿名推荐
+    }
+  }
+  const json = await requestQqMusicuGet(buildQqFeedPayload());
+  const code = Number(json?.req_0?.code ?? json?.code ?? 0);
+  if (code !== 0) {
+    throw new Error(`获取 QQ 推荐失败（code=${code}）`);
+  }
+  return { cards: extractQqFeedCards(json?.req_0?.data), personalized: false };
+};
+
+/** 歌曲卡 id 既可能是数字 songid，也可能是字母 songmid */
+const normalizeQqTrackId = (value: string | number): string | number => {
+  const text = String(value);
+  return /^\d+$/.test(text) ? Number(text) : text;
+};
+
+/**
+ * 拉歌曲详情。CgiGetTrackInfo 的数字 songid 走 ids，字母 songmid 走 mids；
+ * 两者混传会返回 103901，所以必须拆成两次请求。
+ */
+const fetchQqTrackDetails = async (ids: Array<string | number>): Promise<QQTrackLike[]> => {
+  const numericIds: number[] = [];
+  const mids: string[] = [];
+  for (const id of ids) {
+    const text = String(id).trim();
+    if (!text) continue;
+    if (/^\d+$/.test(text)) numericIds.push(Number(text));
+    else mids.push(text);
+  }
+
+  const tracks: QQTrackLike[] = [];
+  const requestChunk = async (param: Record<string, unknown>) => {
+    const payload = {
+      comm: { cv: 1602, ct: 20 },
+      req_0: {
+        module: "music.trackInfo.UniformRuleCtrl",
+        method: "CgiGetTrackInfo",
+        param,
+      },
+    };
+    const json = await requestQqMusicuGet(payload);
+    const code = Number(json?.req_0?.code ?? 0);
+    if (code !== 0) return;
+    const list = json?.req_0?.data?.tracks;
+    if (Array.isArray(list)) tracks.push(...list);
+  };
+
+  for (let i = 0; i < numericIds.length; i += 30) {
+    const chunk = numericIds.slice(i, i + 30);
+    await requestChunk({
+      ctx: 0,
+      client: 1,
+      types: chunk.map(() => 0),
+      modify_stamp: chunk.map(() => 0),
+      ids: chunk,
+    });
+  }
+  for (let i = 0; i < mids.length; i += 30) {
+    const chunk = mids.slice(i, i + 30);
+    await requestChunk({
+      ctx: 0,
+      client: 1,
+      types: chunk.map(() => 0),
+      modify_stamp: chunk.map(() => 0),
+      mids: chunk,
+    });
+  }
+
+  if (!tracks.length && (numericIds.length || mids.length)) {
+    throw new Error("获取 QQ 歌曲详情失败");
+  }
+  return tracks;
+};
+
+/** CgiGetTrackInfo 返回的 track 结构与我喜欢接口略有差异，这里统一映射 */
+interface QQTrackLike extends QQSongItem {
+  id?: number;
+  mid?: string;
+  name?: string;
+  title?: string;
+  album?: { id?: number; mid?: string; name?: string };
+  file?: { media_mid?: string };
+}
+
+const mapQQTrack = (track: QQTrackLike): QQLikedSong | null => {
+  const songmid = String(track.songmid || track.mid || "").trim();
+  if (!songmid) return null;
+  return mapQQSong({
+    songid: track.songid || track.id,
+    songmid,
+    songname: track.songname || track.name || track.title || "",
+    singer: track.singer,
+    albumid: track.album?.id,
+    albummid: track.album?.mid,
+    albumname: track.album?.name,
+    interval: track.interval,
+    strMediaMid: track.strMediaMid || track.file?.media_mid,
+    pay: track.pay,
+  });
+};
+
+export interface QQRecommendSongsResult {
+  songs: QQLikedSong[];
+  total: number;
+  personalized: boolean;
+  cached: boolean;
+}
+
+/** 获取 QQ 每日推荐歌曲（带 Cookie 时个性化，否则为通用推荐） */
+export const getRecommendSongs = async (id?: string): Promise<QQRecommendSongsResult> => {
+  await initQQSessionStore();
+  const session = id ? touchSession(id) : null;
+  const cookie =
+    session && hasMusicKey(session.cookies) ? buildCookieHeader(session.cookies) : undefined;
+
+  if (
+    session?.recommendCache &&
+    Date.now() - session.recommendCache.updatedAt < 10 * 60 * 1000 &&
+    session.recommendCache.songs.length > 0
+  ) {
+    return {
+      songs: session.recommendCache.songs,
+      total: session.recommendCache.songs.length,
+      personalized: session.recommendCache.personalized,
+      cached: true,
+    };
+  }
+
+  const { cards, personalized } = await fetchQqRecommendFeed(cookie);
+  const ids = cards
+    .filter((card) => Number(card.type) === 200)
+    .map((card) => normalizeQqTrackId(card.id as string | number))
+    .filter((value) => value !== "" && value !== 0);
+  const uniqueIds = [...new Set(ids)];
+  const tracks = await fetchQqTrackDetails(uniqueIds.slice(0, 60));
+  const songs = tracks
+    .map(mapQQTrack)
+    .filter((song): song is QQLikedSong => Boolean(song));
+
+  if (session) {
+    session.recommendCache = { songs, personalized, updatedAt: Date.now() };
+  }
+  return { songs, total: songs.length, personalized, cached: false };
+};
+
+export interface QQRecommendPlaylist {
+  id: string;
+  name: string;
+  cover: string;
+  playCount: number;
+}
+
+/** 获取 QQ 推荐歌单 */
+export const getRecommendPlaylists = async (
+  id?: string,
+  limit = 12,
+): Promise<{ list: QQRecommendPlaylist[] }> => {
+  await initQQSessionStore();
+  const session = id ? touchSession(id) : null;
+  const cookie =
+    session && hasMusicKey(session.cookies) ? buildCookieHeader(session.cookies) : undefined;
+  const payload = {
+    comm: { cv: 1602, ct: 20 },
+    req_0: {
+      module: "music.playlist.PlaylistSquare",
+      method: "GetRecommendFeed",
+      param: { From: 0, Size: Math.max(1, Math.min(30, limit)) },
+    },
+  };
+  const json = await requestQqMusicuGet(payload, cookie);
+  const list = json?.req_0?.data?.List;
+  const result: QQRecommendPlaylist[] = [];
+  if (Array.isArray(list)) {
+    for (const entry of list) {
+      const basic = entry?.Playlist?.basic;
+      if (!basic) continue;
+      const playlistId = String(basic.dirid ?? basic.tid ?? "").trim();
+      const name = String(basic.title ?? "").trim();
+      if (!playlistId || !name) continue;
+      result.push({
+        id: playlistId,
+        name,
+        cover: String(basic.cover?.small_url ?? basic.cover?.default_url ?? ""),
+        playCount: Number(basic.play_cnt ?? basic.visitnum ?? basic.playcnt ?? 0) || 0,
+      });
+    }
+  }
+  return { list: result.slice(0, limit) };
 };
 
 // 模块加载即尝试恢复落盘会话，让 Android 内嵌 Node 启动后尽快可识别旧 session

@@ -47,6 +47,12 @@ export interface KugouLikedResult {
   count: number;
 }
 
+export interface KugouRecommendDailyResult {
+  songs: KugouLikedSong[];
+  count: number;
+  personalized?: boolean;
+}
+
 interface RequestOptions {
   method?: "GET" | "POST";
   params?: Record<string, string | number>;
@@ -107,6 +113,10 @@ export const getKugouLiked = (session: string, page = 1, pagesize = 300) =>
     params: { page, pagesize },
     session,
   });
+
+/** 获取每日推荐（无 session 时服务端返回匿名推荐） */
+export const getKugouRecommendDaily = (session: string) =>
+  request<KugouRecommendDailyResult>("/recommend/daily", { session });
 
 /** 退出登录 */
 export const logoutKugou = (session?: string) =>

@@ -83,6 +83,15 @@
                   <SvgIcon :size="20" name="Menu" />
                 </div>
 
+                <!-- 封面 -->
+                <s-image
+                  :src="songData.coverSize?.s || songData.cover"
+                  default-src="/images/album.jpg?asset"
+                  cache-type="list-covers"
+                  class="queue-cover"
+                  once
+                />
+
                 <!-- 序号 -->
                 <div class="index">
                   <n-text
@@ -383,7 +392,7 @@ const {
     margin-bottom: 0;
     padding: 0 12px;
     border: 1px solid transparent;
-    background-color: rgba(var(--primary), 0.08);
+    background-color: transparent;
     cursor: pointer;
     transition:
       transform 0.3s,
@@ -397,11 +406,21 @@ const {
       border-color: rgba(var(--primary), 0.5);
     }
 
+    .queue-cover {
+      width: 44px;
+      height: 44px;
+      flex-shrink: 0;
+      border-radius: 6px;
+      overflow: hidden;
+      margin-right: 12px;
+      object-fit: cover;
+      background-color: rgba(var(--text-color), 0.06);
+    }
     .drag-handle {
       display: flex;
       align-items: center;
       justify-content: center;
-      width: 44px;
+      width: 32px;
       height: 100%;
       cursor: grab;
       color: rgba(var(--text-color), 0.3);
@@ -419,8 +438,8 @@ const {
       display: flex;
       align-items: center;
       justify-content: center;
-      width: 36px;
-      min-width: 36px;
+      width: 24px;
+      min-width: 24px;
       margin-right: 8px;
       .num {
         &.big {
@@ -473,8 +492,8 @@ const {
       }
     }
     &.on {
-      border-color: var(--primary-hex);
-      background-color: rgba(var(--primary), 0.29);
+      border-color: rgba(var(--primary), 0.35);
+      background-color: rgba(var(--primary), 0.1);
     }
     &:hover {
       border-color: var(--primary-hex);

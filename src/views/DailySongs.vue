@@ -1,8 +1,8 @@
 <!-- 每日推荐 -->
 <template>
   <div class="daily-songs">
-    <!-- 网易云已登录：保留原有日推逻辑（播放全部 / 批量操作等） -->
-    <template v-if="neteaseLoggedIn">
+    <!-- 任一平台已登录：按 网易云 > QQ > 酷狗 的优先级展示日推 -->
+    <template v-if="activePlatform">
       <div class="title">
         <n-text class="name">每日推荐</n-text>
         <div class="tip">
@@ -21,7 +21,7 @@
             strong
             secondary
             round
-            v-debounce="() => player.updatePlayList(musicStore.dailySongsData.list)"
+            v-debounce="playAll"
           >
             <template #icon>
               <SvgIcon name="Play" />
@@ -40,39 +40,13 @@
       </div>
       <!-- 列表 -->
       <SongList
-        :data="musicStore.dailySongsData.list"
-        :loading="true"
+        :data="dailyList"
+        :loading="dailyLoading"
         height="auto"
         isDailyRecommend
         disabledSort
       />
     </template>
-
-    <!-- 仅登录了 QQ / 酷狗（未登录网易云）：友好提示，绝不自动弹登录 -->
-    <div v-else-if="externalLoggedIn" class="daily-fallback">
-      <div class="daily-fallback__hero">
-        <div class="daily-fallback__icon"><SvgIcon name="Music" :size="30" /></div>
-        <n-text class="daily-fallback__title">每日推荐</n-text>
-        <n-text depth="3" class="daily-fallback__desc">每日推荐目前仅支持网易云账号</n-text>
-        <n-text depth="3" class="daily-fallback__sub">
-          当前已登录：{{ externalPlatformText }}。可先登录网易云获取每日推荐，或查看对应平台的「我喜欢」。
-        </n-text>
-      </div>
-      <div class="daily-fallback__actions">
-        <n-button type="primary" strong round @click="loginNetease">
-          <template #icon><SvgIcon name="Music" /></template>
-          登录网易云
-        </n-button>
-        <n-button v-if="qqLoggedIn" strong secondary round @click="goExternal('qq')">
-          <template #icon><SvgIcon name="QQ" /></template>
-          查看QQ喜欢
-        </n-button>
-        <n-button v-if="kugouLoggedIn" strong secondary round @click="goExternal('kugou')">
-          <template #icon><SvgIcon name="Music" /></template>
-          查看酷狗喜欢
-        </n-button>
-      </div>
-    </div>
 
     <!-- 全部平台均未登录：才提示登录 -->
     <div v-else class="daily-fallback">
@@ -100,7 +74,6 @@ import { formatTimestamp } from "@/utils/time";
 import { renderIcon } from "@/utils/helper";
 import { usePlayerController } from "@/core/player/PlayerController";
 
-const router = useRouter();
 const player = usePlayerController();
 const musicStore = useMusicStore();
 const qqStore = useQQMusicStore();
@@ -110,19 +83,84 @@ const kugouStore = useKugouStore();
 const neteaseLoggedIn = computed(() => isLogin() > 0);
 const qqLoggedIn = computed(() => qqStore.loggedIn);
 const kugouLoggedIn = computed(() => kugouStore.loggedIn);
-// 是否仅登录了第三方平台（QQ / 酷狗）
-const externalLoggedIn = computed(() => qqLoggedIn.value || kugouLoggedIn.value);
-const externalPlatformText = computed(() => {
-  const names: string[] = [];
-  if (qqLoggedIn.value) names.push("QQ 音乐");
-  if (kugouLoggedIn.value) names.push("酷狗音乐");
-  return names.join(" / ");
+
+// 当前日推来源平台：网易云 > QQ > 酷狗
+type DailyPlatform = "netease" | "qq" | "kugou";
+const activePlatform = computed<DailyPlatform | null>(() => {
+  if (neteaseLoggedIn.value) return "netease";
+  if (qqLoggedIn.value) return "qq";
+  if (kugouLoggedIn.value) return "kugou";
+  return null;
+});
+
+// 网易云本身没有 loading 标记，本地维护一个用于骨架屏
+const neteaseLoading = ref(false);
+
+// 当前平台的日推列表
+const dailyList = computed(() => {
+  switch (activePlatform.value) {
+    case "netease":
+      return musicStore.dailySongsData.list;
+    case "qq":
+      return qqStore.dailySongs;
+    case "kugou":
+      return kugouStore.dailySongs;
+    default:
+      return [];
+  }
+});
+
+// 当前平台的加载态
+const dailyLoading = computed(() => {
+  switch (activePlatform.value) {
+    case "netease":
+      return neteaseLoading.value;
+    case "qq":
+      return qqStore.dailyLoading;
+    case "kugou":
+      return kugouStore.dailyLoading;
+    default:
+      return false;
+  }
 });
 
 // 更新日期
-const updatedTime = computed(() =>
-  formatTimestamp(musicStore.dailySongsData.timestamp || 0, "MM-DD HH:mm"),
-);
+const updatedTime = computed(() => {
+  const timestamp =
+    activePlatform.value === "netease"
+      ? musicStore.dailySongsData.timestamp
+      : activePlatform.value === "qq"
+        ? qqStore.dailyUpdatedAt
+        : activePlatform.value === "kugou"
+          ? kugouStore.dailyUpdatedAt
+          : null;
+  return formatTimestamp(timestamp ?? 0, "MM-DD HH:mm");
+});
+
+// 播放全部
+const playAll = () => player.updatePlayList(dailyList.value);
+
+// 拉取当前平台的日推
+const refresh = async (force = false) => {
+  switch (activePlatform.value) {
+    case "netease":
+      neteaseLoading.value = true;
+      try {
+        await updateDailySongsData(force);
+      } catch (error) {
+        console.warn("[DailySongs] 拉取网易云日推失败", error);
+      } finally {
+        neteaseLoading.value = false;
+      }
+      break;
+    case "qq":
+      await qqStore.loadDaily(force);
+      break;
+    case "kugou":
+      await kugouStore.loadDaily(force);
+      break;
+  }
+};
 
 // 更多操作
 const moreOptions = computed<DropdownOption[]>(() => [
@@ -131,7 +169,7 @@ const moreOptions = computed<DropdownOption[]>(() => [
     key: "refresh",
     props: {
       onClick: async () => {
-        await updateDailySongsData(true);
+        await refresh(true);
       },
     },
     icon: renderIcon("Refresh"),
@@ -140,7 +178,7 @@ const moreOptions = computed<DropdownOption[]>(() => [
     label: "批量操作",
     key: "batch",
     props: {
-      onClick: () => openBatchList(musicStore.dailySongsData.list, false),
+      onClick: () => openBatchList(dailyList.value, false),
     },
     icon: renderIcon("Batch"),
   },
@@ -149,32 +187,20 @@ const moreOptions = computed<DropdownOption[]>(() => [
 // 登录网易云（用户主动点击才触发，不做自动弹窗）
 const loginNetease = () => {
   openMusicLogin("netease", () => {
-    void updateDailySongsData(true).catch((error) => {
-      console.warn("[DailySongs] 登录后拉取日推失败", error);
-    });
+    void refresh(true);
   });
 };
 
-// 跳转第三方平台「我喜欢」
-const goExternal = (provider: "qq" | "kugou") => {
-  router.push({ name: provider === "qq" ? "qq-liked" : "kugou-liked" });
-};
+onActivated(() => {
+  void refresh(false);
+});
 
-// 仅在网易云已登录时拉取日推，避免无谓请求与报错
-const refreshDailyIfNeeded = () => {
-  if (!neteaseLoggedIn.value) return;
-  void updateDailySongsData().catch((error) => {
-    console.warn("[DailySongs] 拉取日推失败", error);
-  });
-};
-
-onActivated(refreshDailyIfNeeded);
 onMounted(async () => {
   // 刷新后 QQ / 酷狗登录态需要重新校验，才能正确分支
   if (!neteaseLoggedIn.value) {
     await Promise.allSettled([qqStore.restore(), kugouStore.restore()]);
   }
-  refreshDailyIfNeeded();
+  void refresh(false);
 });
 </script>
 

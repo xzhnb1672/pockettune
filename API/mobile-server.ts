@@ -9,6 +9,8 @@ import {
   getSessionMe,
   logoutSession,
   getLikedSongs,
+  getRecommendSongs,
+  getRecommendPlaylists,
   initQQSessionStore,
 } from "./qqmusic";
 import { handleKugouRoute, initKugouSessionStore } from "./kugou";
@@ -307,6 +309,16 @@ const handleQQRoute = async (
     sendJson(request, response, 200, {
       name: "QQMusicAuth",
       description: "QQ 音乐扫码登录与“我喜欢”同步（服务端 Cookie 会话）",
+      routes: [
+        "GET /api/qqmusic/qr",
+        "GET /api/qqmusic/qr/check?session=<id>",
+        "POST /api/qqmusic/cookie",
+        "GET /api/qqmusic/me?session=<id>",
+        "POST /api/qqmusic/logout",
+        "GET /api/qqmusic/liked?session=<id>",
+        "GET /api/qqmusic/recommend/daily?session=<id>",
+        "GET /api/qqmusic/recommend/playlists?session=<id>&limit=12",
+      ],
     });
     return;
   }
@@ -393,6 +405,36 @@ const handleQQRoute = async (
           : 500;
       console.warn("[embedded-api] QQ 拉取我喜欢失败", error);
       sendJson(request, response, status, {
+        code: -1,
+        error: (error as Error)?.message || String(error),
+      });
+    }
+    return;
+  }
+
+  if (pathname === "/api/qqmusic/recommend/daily") {
+    try {
+      // session 可为空：匿名通用推荐，不返回 401
+      const result = await getRecommendSongs(getSession() || undefined);
+      sendJson(request, response, 200, { code: 0, ...result });
+    } catch (error) {
+      console.warn("[embedded-api] QQ 拉取每日推荐失败", error);
+      sendJson(request, response, 502, {
+        code: -1,
+        error: (error as Error)?.message || String(error),
+      });
+    }
+    return;
+  }
+
+  if (pathname === "/api/qqmusic/recommend/playlists") {
+    const limit = Math.max(1, Math.min(30, Number(query.limit) || 12));
+    try {
+      const result = await getRecommendPlaylists(getSession() || undefined, limit);
+      sendJson(request, response, 200, { code: 0, ...result });
+    } catch (error) {
+      console.warn("[embedded-api] QQ 拉取推荐歌单失败", error);
+      sendJson(request, response, 502, {
         code: -1,
         error: (error as Error)?.message || String(error),
       });
