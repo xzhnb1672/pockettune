@@ -233,50 +233,62 @@ export class PlayModeManager {
   /**
    * 切换随机模式
    * @param mode 要切换到的随机模式
+   * @returns 重排列表 / 恢复列表等耗时操作全部完成（或失败回滚）后 resolve，
+   *          供上层（如 Android 原生队列）在最终状态就绪后再同步。
    */
-  public async toggleShuffle(mode: ShuffleModeType) {
+  public toggleShuffle(mode: ShuffleModeType): Promise<void> {
     const statusStore = useStatusStore();
     const signal = this.resetCurrentTask();
 
     const nextMode = mode;
     const currentMode = statusStore.shuffleMode;
 
-    if (nextMode === currentMode) return;
+    if (nextMode === currentMode) return Promise.resolve();
 
     const previousMode = statusStore.shuffleMode;
     statusStore.shuffleMode = nextMode;
     this.syncMediaPlayMode();
 
     // 将耗时的数据处理扔到 UI 图标更新后再进行，避免打乱庞大列表导致点击延迟
-    setTimeout(async () => {
-      if (signal.aborted) return;
-
-      try {
-        switch (nextMode) {
-          case "on":
-            await this.applyShuffleOn(signal);
-            break;
-          case "heartbeat":
-            await this.applyHeartbeatMode(signal, previousMode);
-            break;
-          default:
-            await this.applyShuffleOff();
-            break;
+    return new Promise<void>((resolve) => {
+      setTimeout(async () => {
+        if (signal.aborted) {
+          resolve();
+          return;
         }
-      } catch (e) {
-        if (signal.aborted || axios.isCancel(e)) return;
 
-        this.clearLoadingMessage();
+        try {
+          switch (nextMode) {
+            case "on":
+              await this.applyShuffleOn(signal);
+              break;
+            case "heartbeat":
+              await this.applyHeartbeatMode(signal, previousMode);
+              break;
+            default:
+              await this.applyShuffleOff();
+              break;
+          }
+        } catch (e) {
+          if (signal.aborted || axios.isCancel(e)) {
+            resolve();
+            return;
+          }
 
-        console.error("切换模式时发生错误:", e);
+          this.clearLoadingMessage();
 
-        // 失败回滚
-        statusStore.shuffleMode = previousMode;
+          console.error("切换模式时发生错误:", e);
 
-        const errorMsg = (e as Error).message || "模式切换出错";
-        window.$message.error(errorMsg);
-      }
-    }, 10);
+          // 失败回滚
+          statusStore.shuffleMode = previousMode;
+
+          const errorMsg = (e as Error).message || "模式切换出错";
+          window.$message.error(errorMsg);
+        } finally {
+          resolve();
+        }
+      }, 10);
+    });
   }
 
   /**

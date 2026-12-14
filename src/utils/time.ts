@@ -108,3 +108,13 @@ export const convertToLocalTime = (isoString: string): string => {
 export const convertSecondsToTime = (seconds: number): string => {
   return dayjs.duration(seconds, "seconds").format("mm:ss");
 };
+
+/** 秒转为 mm:ss 或 h:mm:ss 格式（超过 60 分钟不回绕） */
+export const convertSecondsToTimeLong = (seconds: number): string => {
+  const total = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (v: number) => String(v).padStart(2, "0");
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+};

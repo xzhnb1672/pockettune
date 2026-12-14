@@ -467,6 +467,21 @@ export const openAutoClose = async () => {
   });
 };
 
+/** 打开听歌识曲弹窗 */
+export const openSongRecognition = async () => {
+  const { default: SongRecognition } = await import("@/components/Modal/SongRecognition.vue");
+  window.$modal.create({
+    preset: "card",
+    transformOrigin: "center",
+    autoFocus: false,
+    style: { width: "min(420px, calc(100vw - 32px))" },
+    title: "听歌识曲",
+    content: () => {
+      return h(SongRecognition);
+    },
+  });
+};
+
 /** 打开 AB 循环弹窗 */
 export const openABLoop = async () => {
   const { default: ABLoop } = await import("@/components/Modal/ABLoop.vue");

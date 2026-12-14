@@ -1,56 +1,69 @@
 <template>
   <div class="home-mobile">
-    <!-- 顶部快捷入口：任一平台已登录即可见；每日推荐对 QQ/酷狗 用户同样可用 -->
-    <div v-if="anyLoggedIn" class="quick-actions">
-      <div class="action-item" @click="router.push({ name: 'daily-songs' })">
-        <div class="action-icon daily">
-          <span class="date">{{ new Date().getDate() }}</span>
-        </div>
-        <span class="action-label">每日推荐</span>
-      </div>
-      <div v-if="isLogin()" class="action-item" @click="router.push({ name: 'like-songs' })">
-        <div class="action-icon like">
-          <SvgIcon name="Favorite" :size="24" />
-        </div>
-        <span class="action-label">我喜欢的</span>
-      </div>
-      <div
-        v-if="isLogin()"
-        class="action-item"
-        @click="router.push({ name: 'discover-playlists' })"
-      >
-        <div class="action-icon playlist">
-          <SvgIcon name="Playlist" :size="24" />
-        </div>
-        <span class="action-label">歌单广场</span>
-      </div>
-      <div v-if="isLogin()" class="action-item" @click="router.push({ name: 'discover-artists' })">
-        <div class="action-icon artist">
-          <SvgIcon name="Artist" :size="24" />
-        </div>
-        <span class="action-label">歌手推荐</span>
-      </div>
-      <!-- 仅登录 QQ / 酷狗时给出平台「我喜欢」入口 -->
-      <div
-        v-if="!isLogin() && qqLoggedIn"
-        class="action-item"
-        @click="router.push({ name: 'qq-liked' })"
-      >
-        <div class="action-icon like">
-          <SvgIcon name="QQ" :size="24" />
-        </div>
-        <span class="action-label">QQ喜欢</span>
-      </div>
-      <div
-        v-if="!isLogin() && kugouLoggedIn"
-        class="action-item"
-        @click="router.push({ name: 'kugou-liked' })"
-      >
-        <div class="action-icon like">
+    <!-- 快捷入口：听歌识曲不要求登录 -->
+    <div class="quick-actions">
+      <div class="action-item" @click="openSongRecognition()">
+        <div class="action-icon recognition">
           <SvgIcon name="Music" :size="24" />
         </div>
-        <span class="action-label">酷狗喜欢</span>
+        <span class="action-label">听歌识曲</span>
       </div>
+      <!-- 任一平台已登录即可见；每日推荐对 QQ/酷狗用户同样可用 -->
+      <template v-if="anyLoggedIn">
+        <div class="action-item" @click="router.push({ name: 'daily-songs' })">
+          <div class="action-icon daily">
+            <span class="date">{{ new Date().getDate() }}</span>
+          </div>
+          <span class="action-label">每日推荐</span>
+        </div>
+        <div v-if="isLogin()" class="action-item" @click="router.push({ name: 'like-songs' })">
+          <div class="action-icon like">
+            <SvgIcon name="Favorite" :size="24" />
+          </div>
+          <span class="action-label">我喜欢的</span>
+        </div>
+        <div
+          v-if="isLogin()"
+          class="action-item"
+          @click="router.push({ name: 'discover-playlists' })"
+        >
+          <div class="action-icon playlist">
+            <SvgIcon name="Playlist" :size="24" />
+          </div>
+          <span class="action-label">歌单广场</span>
+        </div>
+        <div
+          v-if="isLogin()"
+          class="action-item"
+          @click="router.push({ name: 'discover-artists' })"
+        >
+          <div class="action-icon artist">
+            <SvgIcon name="Artist" :size="24" />
+          </div>
+          <span class="action-label">歌手推荐</span>
+        </div>
+        <!-- 仅登录 QQ / 酷狗时给出平台「我喜欢」入口 -->
+        <div
+          v-if="!isLogin() && qqLoggedIn"
+          class="action-item"
+          @click="router.push({ name: 'qq-liked' })"
+        >
+          <div class="action-icon like">
+            <SvgIcon name="QQ" :size="24" />
+          </div>
+          <span class="action-label">QQ喜欢</span>
+        </div>
+        <div
+          v-if="!isLogin() && kugouLoggedIn"
+          class="action-item"
+          @click="router.push({ name: 'kugou-liked' })"
+        >
+          <div class="action-icon like">
+            <SvgIcon name="Music" :size="24" />
+          </div>
+          <span class="action-label">酷狗喜欢</span>
+        </div>
+      </template>
     </div>
 
     <!-- 推荐歌单 -->
@@ -178,6 +191,7 @@ import { useDataStore, useSettingStore, useQQMusicStore, useKugouStore } from "@
 import { personalized, newAlbumsAll, topArtists } from "@/api/rec";
 import { allMv } from "@/api/video";
 import { isLogin } from "@/utils/auth";
+import { openSongRecognition } from "@/utils/modal";
 import { useCacheManager } from "@/core/resource/CacheManager";
 import { prefetchListCovers } from "@/composables/useCoverCache";
 import SvgIcon from "@/components/Global/SvgIcon.vue";
@@ -421,7 +435,8 @@ onMounted(async () => {
           background: var(--qq-primary, #31c27c);
         }
 
-        &.artist {
+        &.artist,
+        &.recognition {
           background: var(--qq-primary, #31c27c);
         }
 

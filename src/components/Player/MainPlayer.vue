@@ -279,7 +279,7 @@
                 round
                 @click="openAutoClose"
               >
-                {{ convertSecondsToTime(statusStore.autoClose.remainTime) }}
+                {{ convertSecondsToTimeLong(statusStore.autoClose.remainTime) }}
                 <template #icon>
                   <SvgIcon name="TimeAuto" />
                 </template>
@@ -310,7 +310,7 @@ import {
   openJumpArtist,
   openPlaylistAdd,
 } from "@/utils/modal";
-import { convertSecondsToTime } from "@/utils/time";
+import { convertSecondsToTimeLong } from "@/utils/time";
 import { removeBrackets } from "@/utils/format";
 import type { DropdownMenuProps, DropdownOption } from "naive-ui";
 import type { RepeatModeType } from "@/types/shared/play-mode";

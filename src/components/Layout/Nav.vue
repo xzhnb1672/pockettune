@@ -149,6 +149,8 @@ import {
   openScalingModal,
   openUpdateApp,
   openMusicLogin,
+  openAutoClose,
+  openSongRecognition,
 } from "@/utils/modal";
 import { useBackClosable } from "@/composables/useAndroidBack";
 import { isDev, isElectron } from "@/utils/env";
@@ -347,6 +349,16 @@ const setOptions = computed<DropdownOption[]>(() => [
     type: "divider",
   },
   {
+    key: "song-recognition",
+    label: "听歌识曲",
+    icon: renderIcon("Music"),
+  },
+  {
+    key: "auto-close",
+    label: "定时关闭",
+    icon: renderIcon("TimeAuto"),
+  },
+  {
     // 重启
     key: "restart",
     label: "软件热重载",
@@ -378,6 +390,12 @@ const setSelect = async (key: string) => {
       break;
     case "zoom":
       openScalingModal();
+      break;
+    case "song-recognition":
+      openSongRecognition();
+      break;
+    case "auto-close":
+      openAutoClose();
       break;
     case "netease-login":
       void openMusicLogin("netease");

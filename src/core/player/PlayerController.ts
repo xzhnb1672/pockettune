@@ -1490,6 +1490,25 @@ class PlayerController {
       await this.playSong({ autoPlay: play, seek: 0 });
       return;
     }
+    // 顺序播放（off）：自动结束且后面已无歌可播时停止，而不是回绕到第一首
+    if (autoEnd && statusStore.repeatMode === "off") {
+      let hasNextPlayable = false;
+      for (let i = statusStore.playIndex + 1; i < playListLength; i++) {
+        if (!this.shouldSkipSong(dataStore.playList[i])) {
+          hasNextPlayable = true;
+          break;
+        }
+      }
+      if (!hasNextPlayable) {
+        audioManager.stop();
+        statusStore.playStatus = false;
+        statusStore.playLoading = false;
+        // 复位进度到 0：否则部分引擎下再点播放会 seek 到结尾并立即再次结束
+        statusStore.currentTime = 0;
+        statusStore.progress = 0;
+        return;
+      }
+    }
     // 计算索引
     let nextIndex = statusStore.playIndex;
     let attempts = 0;
@@ -1941,7 +1960,14 @@ class PlayerController {
    * @param mode 可选，直接设置目标模式。如果不传，则按 List -> One -> Off 顺序轮转
    */
   public toggleRepeat(mode?: RepeatModeType) {
+    const statusStore = useStatusStore();
+    const prevMode = statusStore.repeatMode;
     this.playModeManager.toggleRepeat(mode);
+    // Android 原生引擎的 ENDED 由 Java 端按自身保存的 repeatMode 自治处理，
+    // 切换后必须立刻把新窗口（含 repeatMode）推给 Java，否则模式只改了 UI 不生效。
+    if (isCapacitorAndroid && statusStore.repeatMode !== prevMode) {
+      void this.syncAndroidPlaybackContext();
+    }
   }
 
   /**
@@ -1957,7 +1983,10 @@ class PlayerController {
     const nextMode = mode ?? this.playModeManager.calculateNextShuffleMode(currentMode);
     // 如果模式确实改变了，才让 Manager 进行繁重的数据处理
     if (currentMode !== nextMode) {
+      // Manager 内部用 setTimeout 推迟重排列表，这里等它真正完成后再同步，
+      // 避免把「旧顺序 + 新随机开关」的错误窗口推给 Java。
       await this.playModeManager.toggleShuffle(nextMode);
+      if (isCapacitorAndroid) void this.syncAndroidPlaybackContext();
     }
   }
 

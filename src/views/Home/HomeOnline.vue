@@ -103,7 +103,7 @@
           v-for="entry in quickEntries"
           :key="entry.key"
           class="qq-quick__item"
-          @click="router.push({ name: entry.routeName })"
+          @click="onQuickEntryClick(entry)"
         >
           <div class="qq-quick__icon" :class="entry.tone">
             <SvgIcon v-if="entry.icon" :name="entry.icon" :size="24" />
@@ -157,6 +157,7 @@ import { radioRecommend } from "@/api/radio";
 import { getCacheData } from "@/utils/cache";
 import { formatArtistsList, formatCoverList } from "@/utils/format";
 import { sleep } from "@/utils/helper";
+import { openSongRecognition } from "@/utils/modal";
 import { isLogin } from "@/utils/auth";
 import SvgIcon from "@/components/Global/SvgIcon.vue";
 
@@ -470,7 +471,16 @@ const quickEntries = [
     routeName: "discover-playlists",
   },
   { key: "radio", label: "播客电台", icon: "Radio", tone: "radio", routeName: "radio-hot" },
+  { key: "recognize", label: "听歌识曲", icon: "Music", tone: "rank", action: openSongRecognition },
 ] as const;
+
+const onQuickEntryClick = (entry: (typeof quickEntries)[number]) => {
+  if ("action" in entry) {
+    entry.action();
+    return;
+  }
+  router.push({ name: (entry as { routeName: string }).routeName });
+};
 
 const qqRails = computed(() => {
   const subtitle = (item: CoverType) =>

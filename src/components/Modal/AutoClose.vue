@@ -7,7 +7,7 @@
           <Transition name="fade" mode="out-in">
             <n-text v-if="!statusStore.autoClose.enable"> 未开启 </n-text>
             <n-text v-else strong>
-              {{ convertSecondsToTime(statusStore.autoClose.remainTime) }}
+              {{ convertSecondsToTimeLong(statusStore.autoClose.remainTime) }}
             </n-text>
           </Transition>
         </n-flex>
@@ -65,7 +65,7 @@
 
 <script setup lang="ts">
 import { useStatusStore } from "@/stores";
-import { convertSecondsToTime } from "@/utils/time";
+import { convertSecondsToTimeLong } from "@/utils/time";
 import { usePlayerController } from "@/core/player/PlayerController";
 
 const player = usePlayerController();
