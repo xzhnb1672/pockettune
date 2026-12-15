@@ -1,4 +1,5 @@
-const SAMPLE_RATE = 8000;
+const DEFAULT_SAMPLE_RATE = 8000;
+const TARGET_SAMPLE_RATE = 8000;
 const DEFAULT_DURATION = 20;
 const DEFAULT_CHUNK_DURATION = 0.5;
 
@@ -6,7 +7,8 @@ class TimedRecorder extends AudioWorkletProcessor {
   constructor() {
     super();
     this.maxLength = 0;
-    this.chunkLength = Math.round(DEFAULT_CHUNK_DURATION * SAMPLE_RATE);
+    this.inputSampleRate = DEFAULT_SAMPLE_RATE;
+    this.chunkLength = Math.round(DEFAULT_CHUNK_DURATION * this.inputSampleRate);
     this.pendingBuffer = new Float32Array(this.chunkLength);
     this.pendingIndex = 0;
     this.totalSamples = 0;
@@ -19,8 +21,12 @@ class TimedRecorder extends AudioWorkletProcessor {
           const duration = Number(data.duration) > 0 ? Number(data.duration) : DEFAULT_DURATION;
           const chunkDuration =
             Number(data.chunkDuration) > 0 ? Number(data.chunkDuration) : DEFAULT_CHUNK_DURATION;
-          this.maxLength = Math.round(duration * SAMPLE_RATE);
-          this.chunkLength = Math.max(128, Math.round(chunkDuration * SAMPLE_RATE));
+          // 使用 AudioContext 实际采样率计算采集窗口与分片长度，缺省回退到 8000Hz
+          const sampleRate =
+            Number(data.sampleRate) > 0 ? Number(data.sampleRate) : DEFAULT_SAMPLE_RATE;
+          this.inputSampleRate = sampleRate;
+          this.maxLength = Math.round(duration * sampleRate);
+          this.chunkLength = Math.max(128, Math.round(chunkDuration * sampleRate));
           this.pendingBuffer = new Float32Array(this.chunkLength);
           this.pendingIndex = 0;
           this.totalSamples = 0;
@@ -37,10 +43,41 @@ class TimedRecorder extends AudioWorkletProcessor {
     };
   }
 
+  /** 将实际采样率的输入重采样为 8kHz，保持 3 秒 8kHz 指纹窗口语义 */
+  resampleChunk(input) {
+    if (this.inputSampleRate === TARGET_SAMPLE_RATE) return input;
+    const ratio = this.inputSampleRate / TARGET_SAMPLE_RATE;
+    const outputLength = Math.max(1, Math.round(input.length / ratio));
+    const output = new Float32Array(outputLength);
+
+    if (ratio > 1) {
+      // 降采样：对每个输出点覆盖的输入区间求平均，降低混叠影响
+      for (let i = 0; i < outputLength; i++) {
+        const start = Math.floor(i * ratio);
+        const end = Math.min(input.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+        let sum = 0;
+        for (let j = start; j < end; j++) sum += input[j];
+        output[i] = sum / (end - start);
+      }
+    } else {
+      // 升采样：线性插值
+      const maxIndex = input.length - 1;
+      for (let i = 0; i < outputLength; i++) {
+        const position = Math.min(maxIndex, i * ratio);
+        const left = Math.floor(position);
+        const right = Math.min(maxIndex, left + 1);
+        const frac = position - left;
+        output[i] = input[left] + (input[right] - input[left]) * frac;
+      }
+    }
+    return output;
+  }
+
   flushChunk() {
     if (this.pendingIndex <= 0) return;
-    const chunk = this.pendingBuffer.slice(0, this.pendingIndex);
+    const rawChunk = this.pendingBuffer.slice(0, this.pendingIndex);
     this.pendingIndex = 0;
+    const chunk = this.resampleChunk(rawChunk);
     this.port.postMessage(
       {
         message: "chunk",

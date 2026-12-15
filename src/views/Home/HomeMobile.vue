@@ -1,12 +1,18 @@
 <template>
   <div class="home-mobile">
-    <!-- 快捷入口：听歌识曲不要求登录 -->
+    <!-- 快捷入口：听歌识曲、定时关闭不要求登录 -->
     <div class="quick-actions">
       <div class="action-item" @click="openSongRecognition()">
         <div class="action-icon recognition">
           <SvgIcon name="Music" :size="24" />
         </div>
         <span class="action-label">听歌识曲</span>
+      </div>
+      <div class="action-item" @click="openAutoClose()">
+        <div class="action-icon auto-close">
+          <SvgIcon name="TimeAuto" :size="24" />
+        </div>
+        <span class="action-label">定时关闭</span>
       </div>
       <!-- 任一平台已登录即可见；每日推荐对 QQ/酷狗用户同样可用 -->
       <template v-if="anyLoggedIn">
@@ -191,7 +197,7 @@ import { useDataStore, useSettingStore, useQQMusicStore, useKugouStore } from "@
 import { personalized, newAlbumsAll, topArtists } from "@/api/rec";
 import { allMv } from "@/api/video";
 import { isLogin } from "@/utils/auth";
-import { openSongRecognition } from "@/utils/modal";
+import { openAutoClose, openSongRecognition } from "@/utils/modal";
 import { useCacheManager } from "@/core/resource/CacheManager";
 import { prefetchListCovers } from "@/composables/useCoverCache";
 import SvgIcon from "@/components/Global/SvgIcon.vue";
@@ -396,8 +402,9 @@ onMounted(async () => {
 
   // 快捷入口
   .quick-actions {
-    display: flex;
-    justify-content: space-between;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px 8px;
     margin-bottom: 24px;
 
     .action-item {
@@ -436,7 +443,8 @@ onMounted(async () => {
         }
 
         &.artist,
-        &.recognition {
+        &.recognition,
+        &.auto-close {
           background: var(--qq-primary, #31c27c);
         }
 

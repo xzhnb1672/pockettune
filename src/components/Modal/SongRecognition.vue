@@ -35,14 +35,14 @@
             请靠近播放音源，最多聆听 {{ MAX_LISTEN_DURATION }} 秒，识别到即停
           </n-text>
           <n-button
-            v-if="status === 'recognizing'"
+            v-if="status === 'recognizing' || status === 'preparing'"
             class="stop-button"
             size="small"
             strong
             secondary
             @click="stopRecognition"
           >
-            取消识别
+            {{ status === 'preparing' ? '取消准备' : '取消识别' }}
           </n-button>
         </div>
       </Transition>
@@ -95,6 +95,7 @@ const RECOGNIZE_INTERVAL = 2;
 const CHUNK_DURATION = 0.5;
 const WINDOW_SAMPLES = SAMPLE_RATE * WINDOW_DURATION;
 const INTERVAL_SAMPLES = SAMPLE_RATE * RECOGNIZE_INTERVAL;
+const FALLBACK_FINISH_TIMEOUT = (MAX_LISTEN_DURATION + 1.5) * 1000;
 
 const router = useRouter();
 const AUDIO_ASSET_BASE = `${import.meta.env.BASE_URL}audio-match/`;
@@ -150,6 +151,7 @@ let mediaStream: MediaStream | null = null;
 let mediaSource: MediaStreamAudioSourceNode | null = null;
 let recorderNode: AudioWorkletNode | null = null;
 let countdownTimer: ReturnType<typeof setInterval> | undefined;
+let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
 let fingerprintPromise: Promise<void> | undefined;
 let disposed = false;
 
@@ -215,6 +217,11 @@ const clearCountdown = () => {
   countdownTimer = undefined;
 };
 
+const clearFallbackTimer = () => {
+  if (fallbackTimer !== undefined) clearTimeout(fallbackTimer);
+  fallbackTimer = undefined;
+};
+
 const syncElapsed = (seconds: number) => {
   const clamped = Math.min(
     MAX_LISTEN_DURATION,
@@ -245,6 +252,7 @@ const resetRecognitionState = () => {
 /** 断开音频节点、停止所有音轨，关闭弹窗时也由卸载钩子调用 */
 const releaseRecording = () => {
   clearCountdown();
+  clearFallbackTimer();
   if (recorderNode) {
     try {
       recorderNode.port.postMessage({ message: "stop" });
@@ -299,8 +307,24 @@ const getErrorMessage = (error: unknown): string => {
     if (error.name === "NotReadableError") {
       return "麦克风暂时不可用，请关闭占用麦克风的其他应用后重试";
     }
+    if (error.message === "请求超时") {
+      return "网络请求超时，请检查网络后重试";
+    }
+    if (error.message === "识别服务响应异常") {
+      return "识别服务响应异常，请检查网络后重试";
+    }
   }
   return "识别失败，请检查网络或麦克风后重试";
+};
+
+/** 只有拿到有效的业务响应才算网络请求成功，超时返回 null 不能标记成功 */
+const isValidRecognitionResponse = (
+  response: unknown,
+): response is RecognitionResponse & { data: NonNullable<RecognitionResponse["data"]> } => {
+  if (!response || typeof response !== "object") return false;
+  const data = (response as RecognitionResponse).data;
+  if (!data || typeof data !== "object" || Array.isArray(data)) return false;
+  return data.result == null || Array.isArray(data.result);
 };
 
 const shouldTriggerRecognition = (isFinal: boolean): boolean => {
@@ -370,12 +394,21 @@ const triggerRecognition = async (sessionId: number) => {
     });
     if (disposed || sessionId !== activeSessionId) return;
 
-    if (response) {
+    const responseValid = isValidRecognitionResponse(response);
+    if (responseValid) {
       hadSuccessfulResponse = true;
       lastRequestError = null;
+    } else if (!response) {
+      // request 封装在超时时会返回 null，不能当作成功响应
+      lastRequestError = new Error("请求超时");
+    } else {
+      // response 存在但 data 为空（服务端 5xx / 空响应体等），属于响应异常而非超时
+      lastRequestError = new Error("识别服务响应异常");
     }
 
-    const result = response?.data?.result?.find((item) => item?.song?.id);
+    const result = responseValid
+      ? response.data.result?.find((item) => item?.song?.id)
+      : undefined;
     if (result) {
       activeSessionId += 1;
       releaseRecording();
@@ -417,6 +450,21 @@ const triggerRecognition = async (sessionId: number) => {
   }
 };
 
+const handleRecordingFinished = (sessionId: number) => {
+  if (disposed || sessionId !== activeSessionId || recordingFinished) return;
+  recordingFinished = true;
+  syncElapsed(MAX_LISTEN_DURATION);
+  releaseRecording();
+  if (isRecognizing) {
+    status.value = "recognizing";
+  } else if (shouldTriggerRecognition(true)) {
+    status.value = "recognizing";
+    void triggerRecognition(sessionId);
+  } else {
+    finishWithoutMatch(sessionId);
+  }
+};
+
 const startRecognition = async () => {
   if (status.value === "preparing" || status.value === "recording" || status.value === "recognizing") {
     return;
@@ -454,6 +502,8 @@ const startRecognition = async () => {
     if (disposed || sessionId !== activeSessionId || !audioContext) return releaseRecording();
 
     recorderNode = new AudioWorkletNode(audioContext, "timed-recorder");
+    // 部分 WebView 会忽略 8000Hz 请求，读取实际采样率交给 Worklet 重采样回 8kHz
+    const actualSampleRate = audioContext.sampleRate || SAMPLE_RATE;
     mediaSource = audioContext.createMediaStreamSource(mediaStream);
     mediaSource.connect(recorderNode);
     recorderNode.port.onmessage = (event: MessageEvent<RecorderMessage>) => {
@@ -463,29 +513,23 @@ const startRecognition = async () => {
         syncElapsed(totalSamples / SAMPLE_RATE);
         void triggerRecognition(sessionId);
       } else if (event.data.message === "finished") {
-        recordingFinished = true;
-        syncElapsed(MAX_LISTEN_DURATION);
-        releaseRecording();
-        if (isRecognizing) {
-          status.value = "recognizing";
-        } else if (shouldTriggerRecognition(true)) {
-          status.value = "recognizing";
-          void triggerRecognition(sessionId);
-        } else {
-          finishWithoutMatch(sessionId);
-        }
+        handleRecordingFinished(sessionId);
       }
     };
     recorderNode.port.postMessage({
       message: "start",
       duration: MAX_LISTEN_DURATION,
       chunkDuration: CHUNK_DURATION,
+      sampleRate: actualSampleRate,
     });
     recordingStartedAt = Date.now();
     status.value = "recording";
     countdownTimer = setInterval(() => {
       syncElapsed((Date.now() - recordingStartedAt) / 1000);
     }, 500);
+    fallbackTimer = setTimeout(() => {
+      handleRecordingFinished(sessionId);
+    }, FALLBACK_FINISH_TIMEOUT);
   } catch (error) {
     console.error("启动听歌识曲失败:", error);
     releaseRecording();
@@ -529,12 +573,40 @@ const resetRecognition = () => {
 const searchInApp = () => {
   if (!match.value) return;
   const artist = match.value.artists.split(" / ")[0] || "";
-  const keyword = `${match.value.name} ${artist}`.trim();
+  const keyword = [match.value.name, artist !== "未知歌手" ? artist : ""]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
   window.$modal.destroyAll?.();
   router.push({ name: "search", query: { keyword } });
 };
 
+const handlePageHidden = () => {
+  if (disposed) return;
+  // P7：部分 WebView 在麦克风权限弹窗时会触发 hidden，preparing 阶段若直接 stop 会导致首启被静默中断。
+  // 仅对已真正开始录音 / 识别的阶段停止；preparing 交给正常的权限 / 启动流程与 onBeforeUnmount 处理。
+  if (status.value === "recording" || status.value === "recognizing") {
+    stopRecognition();
+    return;
+  }
+  if (status.value === "preparing") return;
+  releaseRecording();
+};
+
+const handleVisibilityChange = () => {
+  if (document.visibilityState === "hidden") {
+    handlePageHidden();
+  }
+};
+
+onMounted(() => {
+  document.addEventListener("visibilitychange", handleVisibilityChange);
+  window.addEventListener("pagehide", handlePageHidden);
+});
+
 onBeforeUnmount(() => {
+  document.removeEventListener("visibilitychange", handleVisibilityChange);
+  window.removeEventListener("pagehide", handlePageHidden);
   disposed = true;
   activeSessionId += 1;
   abortActiveRequest();

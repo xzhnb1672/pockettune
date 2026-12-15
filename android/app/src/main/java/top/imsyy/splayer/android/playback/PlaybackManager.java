@@ -108,6 +108,12 @@ public final class PlaybackManager {
   private final java.util.concurrent.atomic.AtomicLong resolveTokenCounter =
       new java.util.concurrent.atomic.AtomicLong();
 
+  /**
+   * 当前正在异步解析 URL 的目标 songId（0 表示无）。
+   * 队列被 JS 替换时用于判断在途解析的目标是否已失效，配合 resolveTokenCounter 丢弃旧回调。
+   */
+  private long pendingResolveSongId = 0L;
+
   private final AtomicLong artworkTokenCounter = new AtomicLong();
 
   private ExoPlayer player;
@@ -681,6 +687,7 @@ public final class PlaybackManager {
     desktopLyricButtonEnabled = desktopLyricButtonEnabledState;
     desktopLyricEnabled = desktopLyricEnabledState;
 
+    final String queueSignatureBefore = playbackQueue.signature();
     playbackQueue.replace(
         windowTracks,
         windowCurrentIndex,
@@ -688,6 +695,17 @@ public final class PlaybackManager {
         hasPreviousOutsideWindow,
         hasNextOutsideWindow,
         personalFmModeState);
+
+    // #2：队列顺序 / 当前曲目发生实质变化时，只有在「在途解析目标已不在新队列」时才失效 token。
+    // P1：目标仍在队列（仅 current 被 JS 推回旧歌）时必须保留 token，回调里用 selectBySongId 对齐后再播放，
+    // 否则解析期间一次以旧 playIndex 为中心的同步就会让合法续播永远丢失，ExoPlayer 停在 ENDED。
+    final String queueSignatureAfter = playbackQueue.signature();
+    if (!queueSignatureAfter.equals(queueSignatureBefore)) {
+      if (pendingResolveSongId > 0 && !playbackQueue.containsSongId(pendingResolveSongId)) {
+        resolveTokenCounter.incrementAndGet();
+        pendingResolveSongId = 0L;
+      }
+    }
 
     // 立即预解析前方未解析项，避免后台 ENDED 时才发现无 URL。
     prefetchUpcomingUrls();
@@ -1504,22 +1522,34 @@ public final class PlaybackManager {
       return;
     }
     final long songId = next.songId;
-    final PlaybackQueue.Track target = next;
-    // 自增 token：用户连点 NEXT 时旧 token 失效，回调直接丢弃，防止旧 URL 覆盖新播放
+    // 自增 token：用户连点 NEXT / JS 替换队列时旧 token 失效，回调直接丢弃，防止旧 URL 覆盖新播放
     final long myToken = resolveTokenCounter.incrementAndGet();
+    pendingResolveSongId = songId;
     urlResolver.submitResolve(
         songId,
         url ->
             mainHandler.post(
                 () -> {
                   if (myToken != resolveTokenCounter.get()) {
-                    // 过期回调：用户已发起新一轮 NEXT/PREV，丢弃本次结果
+                    // 过期回调：用户已发起新一轮 NEXT/PREV 或队列已被替换，丢弃本次结果
                     return;
                   }
+                  // #2/P1：队列可能已被替换，或 current 被 JS 推回旧歌。只要目标仍在新队列内，
+                  // 就用 selectBySongId 重新对齐索引后继续播放；仅当目标已不在队列时才丢弃。
+                  PlaybackQueue.Track fresh = playbackQueue.selectBySongId(songId);
+                  if (fresh == null) {
+                    Log.w(
+                        TAG,
+                        "resolveAndPlayAsync: 目标已不在队列（队列替换/切歌），丢弃回调 songId="
+                            + songId);
+                    pendingResolveSongId = 0L;
+                    return;
+                  }
+                  pendingResolveSongId = 0L;
                   if (url != null) {
-                    target.url = url;
+                    fresh.url = url;
                     playbackQueue.updateTrackUrl(songId, url);
-                    playFromQueue(target, source);
+                    playFromQueue(fresh, source);
                     prefetchUpcomingUrls();
                   } else if (forward) {
                     Log.w(TAG, "resolveAndPlayAsync: songId=" + songId + " failed, skip forward");
@@ -1581,6 +1611,7 @@ public final class PlaybackManager {
     }
     // 切歌即失效旧 async 回调 + 清 pending，防止旧 URL 覆盖 / 补窗误消费
     resolveTokenCounter.incrementAndGet();
+    pendingResolveSongId = 0L;
     pendingResumeAfterRefill = false;
     nativeRecoverySongId = 0L;
     nativeRecoveryAttempts = 0;
@@ -1620,6 +1651,9 @@ public final class PlaybackManager {
     boolean likedSnapshot = liked;
     Log.w(TAG, "native recover playback error code=" + error.errorCode + " songId=" + songId);
     final long myToken = resolveTokenCounter.incrementAndGet();
+    // P5：登记 pendingResolveSongId，避免恢复解析期间任何 signature 变化的 updateQueueContext
+    // 误判为「无在途解析」而自增 token，导致恢复回调失效、静默失败。
+    pendingResolveSongId = songId;
     urlResolver.clear(songId);
     urlResolver.submitResolve(
         songId,
@@ -1629,6 +1663,7 @@ public final class PlaybackManager {
                   if (player == null) return;
                   if (myToken != resolveTokenCounter.get()) return;
                   if (url == null || url.isEmpty()) {
+                    pendingResolveSongId = 0L;
                     emitError(error.errorCode, error.getMessage());
                     updateNotification();
                     return;
@@ -1653,6 +1688,7 @@ public final class PlaybackManager {
                   emitProgressChanged();
                   nativeRecoverySongId = 0L;
                   nativeRecoveryAttempts = 0;
+                  pendingResolveSongId = 0L;
                   prefetchUpcomingUrls();
                 }));
     return true;

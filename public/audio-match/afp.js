@@ -1196,26 +1196,80 @@ let AudioFingerprintRuntime = (() => {
   doRun();
   return o;
 });
+const RUNTIME_INSTANTIATE_TIMEOUT = 5000;
+let runtimePromise = null;
 function instantiateRuntime() {
-  return new Promise((resolve, reject) => {
-    var fpRuntime = AudioFingerprintRuntime();
-    var monitor = setInterval(() => {
-      if (typeof fpRuntime.ExtractQueryFP == "function")
-        clearInterval(monitor) || resolve(fpRuntime);
-    });
+  if (runtimePromise) return runtimePromise;
+  const pending = new Promise((resolve, reject) => {
+    let settled = false;
+    let monitor = null;
+    let timeoutId = null;
+    const cleanup = () => {
+      if (monitor !== null) {
+        clearInterval(monitor);
+        monitor = null;
+      }
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+    };
+    const fail = (error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error instanceof Error ? error : new Error(String(error)));
+    };
+    let fpRuntime;
+    try {
+      fpRuntime = AudioFingerprintRuntime();
+    } catch (error) {
+      fail(error);
+      return;
+    }
+    const checkReady = () => {
+      if (settled) return true;
+      if (fpRuntime && typeof fpRuntime.ExtractQueryFP == "function") {
+        settled = true;
+        cleanup();
+        resolve(fpRuntime);
+        return true;
+      }
+      return false;
+    };
+    if (checkReady()) return;
+    monitor = setInterval(() => {
+      checkReady();
+    }, 20);
+    timeoutId = setTimeout(() => {
+      fail(new Error("音频指纹模块初始化超时"));
+    }, RUNTIME_INSTANTIATE_TIMEOUT);
+  }).catch((error) => {
+    // 失败或超时后清空缓存，允许下一次调用重新初始化
+    if (runtimePromise === pending) runtimePromise = null;
+    throw error;
   });
+  runtimePromise = pending;
+  return pending;
 }
 function GenerateFP(floatArray) {
   let PCMBuffer = Float32Array.from(floatArray);
   console.info("[afp] input samples n=", PCMBuffer.length);
-  return instantiateRuntime().then((fpRuntime) => {
-    console.info("[afp] begin fingerprinting");
-    let fp_vector = fpRuntime.ExtractQueryFP(PCMBuffer.buffer);
-    let result_buf = new Uint8Array(fp_vector.size());
-    for (let t = 0; t < fp_vector.size(); t++)
-      result_buf[t] = fp_vector.get(t);
-    return globalThis.b64encode(result_buf);
-  });
+  const pendingRuntime = instantiateRuntime();
+  return pendingRuntime
+    .then((fpRuntime) => {
+      console.info("[afp] begin fingerprinting");
+      let fp_vector = fpRuntime.ExtractQueryFP(PCMBuffer.buffer);
+      let result_buf = new Uint8Array(fp_vector.size());
+      for (let t = 0; t < fp_vector.size(); t++)
+        result_buf[t] = fp_vector.get(t);
+      return globalThis.b64encode(result_buf);
+    })
+    .catch((error) => {
+      // 运行时异常时清空缓存，确保下一次识别可以重新初始化
+      if (runtimePromise === pendingRuntime) runtimePromise = null;
+      throw error;
+    });
 }
 if (typeof exports != "undefined")
   exports.GenerateFP = GenerateFP;

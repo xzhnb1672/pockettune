@@ -264,6 +264,46 @@ public final class PlaybackQueue {
     return false;
   }
 
+  /**
+   * 队列签名：当前索引 + 窗口内 songId 顺序。
+   *
+   * <p>用于 PlaybackManager 判断一次 replace 是否构成「顺序 / 当前曲目」的实质变化，
+   * 从而决定是否失效在途 URL 解析回调。
+   */
+  public synchronized String signature() {
+    StringBuilder sb = new StringBuilder();
+    sb.append(windowCurrentIndex).append('|');
+    for (Track t : windowTracks) {
+      sb.append(t.songId).append(',');
+    }
+    return sb.toString();
+  }
+
+  public synchronized boolean containsSongId(long songId) {
+    for (Track t : windowTracks) {
+      if (t.songId == songId) return true;
+    }
+    return false;
+  }
+
+  /**
+   * 按 songId 在窗口内定位 Track：命中则把当前索引对齐到该曲目并返回，找不到返回 null。
+   *
+   * <p>供 PlaybackManager 的异步 URL 解析回调用：解析期间 JS 可能按旧 playIndex 推回旧窗口，
+   * 这里重新对齐到解析目标，避免因 current 被推回旧歌而丢弃合法续播。
+   */
+  @Nullable
+  public synchronized Track selectBySongId(long songId) {
+    for (int i = 0; i < windowTracks.size(); i++) {
+      Track t = windowTracks.get(i);
+      if (t.songId == songId) {
+        windowCurrentIndex = i;
+        return t;
+      }
+    }
+    return null;
+  }
+
   public synchronized boolean isPersonalFm() {
     return personalFmMode;
   }

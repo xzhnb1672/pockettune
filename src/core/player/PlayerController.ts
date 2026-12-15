@@ -41,6 +41,8 @@ class PlayerController {
   private retryInfo: { songId: number | string; count: number } = { songId: 0, count: 0 };
   /** 当前播放请求标识 */
   public currentRequestToken = 0;
+  /** Android 队列窗口同步序号：仅最新一次同步允许推送到原生，避免旧状态覆盖新状态 */
+  private androidSyncGeneration = 0;
   /** 连续跳过计数 */
   private failSkipCount = 0;
   /** 是否正在进行 Automix 过渡 */
@@ -810,12 +812,35 @@ class PlayerController {
       repeatMode: "off" | "all" | "one";
     };
 
-    const initialSongId = song.id;
-    const isStaleSong = () =>
-      !!musicStore.playSong &&
-      typeof initialSongId !== "undefined" &&
-      musicStore.playSong.id !== initialSongId;
-    if (isStaleSong()) return;
+    // #9：给每次同步一个序号，只允许最新一次推送生效；
+    // 并记录发起时的关键状态，在所有 await 之后校验未变化，避免用旧 playIndex / 中间态覆盖 Java。
+    const generation = ++this.androidSyncGeneration;
+    const readCurrentSongId = () =>
+      (statusStore.personalFmMode ? musicStore.personalFMSong?.id : musicStore.playSong?.id) ??
+      song.id;
+    const snapshot = {
+      songId: readCurrentSongId(),
+      playIndex: statusStore.playIndex,
+      personalFmPlayIndex: musicStore.personalFM.playIndex,
+      playListLength: dataStore.playList.length,
+      repeatMode: statusStore.repeatMode,
+      personalFmMode: statusStore.personalFmMode,
+    };
+    const isStale = () => {
+      if (generation !== this.androidSyncGeneration) return true;
+      if (statusStore.playIndex !== snapshot.playIndex) return true;
+      if (statusStore.personalFmMode !== snapshot.personalFmMode) return true;
+      if (
+        statusStore.personalFmMode &&
+        musicStore.personalFM.playIndex !== snapshot.personalFmPlayIndex
+      )
+        return true;
+      if (dataStore.playList.length !== snapshot.playListLength) return true;
+      if (statusStore.repeatMode !== snapshot.repeatMode) return true;
+      if (readCurrentSongId() !== snapshot.songId) return true;
+      return false;
+    };
+    if (isStale()) return;
 
     try {
       windowResult = this.buildAndroidWindowTracks(song);
@@ -830,10 +855,12 @@ class PlayerController {
       };
     }
 
-    if (isStaleSong()) return;
+    if (isStale()) return;
 
     try {
       await mediaSessionManager.syncAndroidApiContext();
+      // 第一个 await 之后先校验一次，避免在等 API 上下文时状态已变还继续推送
+      if (isStale()) return;
       await Promise.all([
         AndroidNativePlayback.updateQueueContext({
           liked: typeof song.id === "number" ? dataStore.isLikeSong(song.id) : false,
@@ -877,33 +904,49 @@ class PlayerController {
 
     if (statusStore.personalFmMode) {
       const fmList = musicStore.personalFM.list;
-      if (playListIndex >= 0 && playListIndex < fmList.length) {
-        musicStore.personalFM.playIndex = playListIndex;
-        nextSong = fmList[playListIndex];
+      // #2/P2：优先信任原生给出的 playListIndex；仅当该位置不是目标曲目时才按 songId 兜底，
+      // 避免列表中重复 id 时 findIndex 命中更早的重复项而定位错位。
+      let idx = playListIndex;
+      const atIndex = fmList[idx];
+      if (!(atIndex && (typeof songId !== "number" || songId <= 0 || atIndex.id === songId))) {
+        const byId = typeof songId === "number" && songId > 0 ? fmList.findIndex((s) => s.id === songId) : -1;
+        if (byId !== -1) idx = byId;
+      }
+      if (idx >= 0 && idx < fmList.length) {
+        musicStore.personalFM.playIndex = idx;
+        nextSong = fmList[idx];
       }
     } else {
       const playList = dataStore.playList;
-      if (playListIndex >= 0 && playListIndex < playList.length) {
-        statusStore.playIndex = playListIndex;
-        nextSong = playList[playListIndex];
+      // #2/P2：优先信任原生给出的 playListIndex；仅当该位置不是目标曲目时才按 songId 兜底，
+      // 避免列表中重复 id 时 findIndex 命中更早的重复项而定位错位。
+      let idx = playListIndex;
+      const atIndex = playList[idx];
+      if (!(atIndex && (typeof songId !== "number" || songId <= 0 || atIndex.id === songId))) {
+        const byId = typeof songId === "number" && songId > 0 ? playList.findIndex((s) => s.id === songId) : -1;
+        if (byId !== -1) {
+          if (byId !== playListIndex) {
+            console.warn("[Android] applyNativeTrackChanged: playListIndex 与 songId 不一致，按 songId 修正", {
+              playListIndex,
+              correctedIndex: byId,
+              songId,
+            });
+          }
+          idx = byId;
+        }
+      }
+      if (idx >= 0 && idx < playList.length) {
+        statusStore.playIndex = idx;
+        nextSong = playList[idx];
       }
     }
 
     if (!nextSong) {
-      console.warn("[Android] applyNativeTrackChanged: playListIndex 越界，忽略", {
+      console.warn("[Android] applyNativeTrackChanged: 无法定位目标曲目，忽略", {
         playListIndex,
         songId,
       });
       return;
-    }
-
-    // songId 校验仅告警：playListIndex 为权威来源
-    if (typeof songId === "number" && typeof nextSong.id === "number" && songId !== nextSong.id) {
-      console.warn("[Android] applyNativeTrackChanged: songId 与 playListIndex 不一致", {
-        expected: songId,
-        actual: nextSong.id,
-        playListIndex,
-      });
     }
 
     if (typeof liked === "boolean" && typeof nextSong.id === "number") {
@@ -931,22 +974,32 @@ class PlayerController {
   public async refreshAndroidQueueWindow() {
     if (!isCapacitorAndroid) return;
     const dataStore = useDataStore();
+    const musicStore = useMusicStore();
     const statusStore = useStatusStore();
+
+    // 记录发起时的状态；prefetch 是异步的，等待期间可能发生切歌 / 列表变化，
+    // 若直接沿用旧 wrap 结果推送会污染 Java 队列，故 after-prefetch 需重新校验。
+    const startPlayListLength = dataStore.playList.length;
+    const readCurrentSongId = () =>
+      statusStore.personalFmMode ? musicStore.personalFMSong?.id : musicStore.playSong?.id;
+    const startSongId = readCurrentSongId();
+    const startRepeatMode = statusStore.repeatMode;
+    const startPlayIndex = statusStore.playIndex;
 
     // 末尾 ALL wrap：列表已到末尾且 ALL 模式，把 playIndex 重置到 0，再推 0±100 的窗口。
     // Java 端在窗口完整覆盖全局列表（≤201 首）时能自治 wrap，但列表 >201 首时
     // hasPreviousOutsideWindow=true 让 advanceRaw 不能 wrap，必须 JS 这里负责重置。
-    const playList = dataStore.playList;
     let wrapped = false;
     if (
       statusStore.repeatMode === "list" &&
       !statusStore.personalFmMode &&
-      playList.length > 0 &&
-      statusStore.playIndex >= playList.length - 1
+      startPlayListLength > 0 &&
+      statusStore.playIndex >= startPlayListLength - 1
     ) {
       statusStore.playIndex = 0;
       wrapped = true;
     }
+    const expectedPlayIndex = wrapped ? 0 : startPlayIndex;
 
     try {
       const songManager = useSongManager();
@@ -954,6 +1007,22 @@ class PlayerController {
     } catch (error) {
       console.warn("[Android] refreshAndroidQueueWindow prefetch failed:", error);
     }
+
+    // prefetch 期间状态变化（切歌 / 列表变化 / 模式变化）则放弃本次推送，
+    // 交由对应的状态变更路径重新同步，避免用过时的 wrap / playIndex 覆盖 Java。
+    if (
+      statusStore.playIndex !== expectedPlayIndex ||
+      dataStore.playList.length !== startPlayListLength ||
+      statusStore.repeatMode !== startRepeatMode ||
+      readCurrentSongId() !== startSongId
+    ) {
+      console.warn("[Android] refreshAndroidQueueWindow: 状态在补窗前已变化，放弃本次推送");
+      // P3：仅 wrap 分支已把 playIndex 改成 0，才需要回滚到起始值；非 wrap 路径我们从未改过
+      // playIndex，prefetch 期间原生 trackChanged 写入的新值是合法变化，不能覆盖回旧值。
+      if (wrapped && statusStore.playIndex === 0) statusStore.playIndex = startPlayIndex;
+      return;
+    }
+
     // 重要：windowRefilled=true 让 Java 端区分本次推送属于补窗响应，才会消费 pendingResumeAfterRefill 续播。
     // windowResetFromWrap=true（仅 wrap 路径）：Java 用 current() 而非 advanceRaw 避免跳过 track 0。
     await this.syncAndroidPlaybackContext(undefined, {
@@ -1439,6 +1508,42 @@ class PlayerController {
   }
 
   /**
+   * 停止播放并统一复位到空闲状态。
+   *
+   * <p>Android 原生引擎的 stop() 不会派发 pause 事件，若只调 audioManager.stop()
+   * 会导致媒体会话 / 悬浮歌词 / 歌词索引停留在播放中，故统一在此复位。
+   */
+  private stopPlaybackToIdle() {
+    const statusStore = useStatusStore();
+    const audioManager = useAudioManager();
+    audioManager.stop();
+    statusStore.playStatus = false;
+    statusStore.playLoading = false;
+    // 复位进度：否则部分引擎下再点播放会 seek 到结尾并立即再次结束
+    statusStore.currentTime = 0;
+    statusStore.progress = 0;
+    statusStore.lyricIndex = -1;
+    // 媒体会话 / 任务栏状态
+    mediaSessionManager.updatePlaybackStatus(false);
+    if (!isElectron) window.document.title = "SPlayer";
+    playerIpc.sendMediaPlayState("Paused");
+    playerIpc.sendPlayStatus(false);
+    playerIpc.sendTaskbarState({ isPlaying: false });
+    playerIpc.sendTaskbarMode("paused");
+    playerIpc.sendTaskbarProgress(0);
+    // 非原生 ExoPlayer 引擎需额外同步 Android 通知栏；原生引擎由 Java emitPlaybackState 负责
+    if (isCapacitorAndroid && audioManager.engineType !== "android-native") {
+      void AndroidNativePlayback.syncRemoteState({
+        playing: false,
+        positionMs: 0,
+        durationMs: Math.max(0, Math.round(statusStore.duration)),
+      });
+    }
+    // 悬浮歌词进度 / 播放状态复位
+    this.syncFloatingLyricProgress(0, false);
+  }
+
+  /**
    * 切歌：上一首/下一首
    * @param type 方向
    * @param play 是否立即播放
@@ -1500,12 +1605,8 @@ class PlayerController {
         }
       }
       if (!hasNextPlayable) {
-        audioManager.stop();
-        statusStore.playStatus = false;
-        statusStore.playLoading = false;
-        // 复位进度到 0：否则部分引擎下再点播放会 seek 到结尾并立即再次结束
-        statusStore.currentTime = 0;
-        statusStore.progress = 0;
+        // 顺序播放到末尾：统一走空闲复位，保证媒体会话 / 悬浮歌词 / 歌词索引同步（#3）
+        this.stopPlaybackToIdle();
         return;
       }
     }
@@ -1527,8 +1628,8 @@ class PlayerController {
     }
     if (attempts >= maxAttempts) {
       window.$message.warning("播放列表中没有可播放的歌曲");
-      audioManager.stop();
-      statusStore.playStatus = false;
+      // 与顺序播放末尾分支一致：统一走空闲复位，保证媒体会话 / 悬浮歌词 / 歌词索引同步
+      this.stopPlaybackToIdle();
       return;
     }
     // 更新状态并播放
@@ -1899,25 +2000,38 @@ class PlayerController {
    */
   public startAutoCloseTimer(time: number, remainTime: number) {
     const statusStore = useStatusStore();
-    if (!time || !remainTime) return;
+    if (!time) return;
+    // 首次打开开关时 remainTime 可能为 0（默认值），此时按完整时长启动，
+    // 否则会出现「UI 显示已开启但计时器从未启动」的问题。
+    const effectiveRemain = remainTime > 0 ? remainTime : time * 60;
     // 清除已有定时器
     if (this.autoCloseInterval) {
       clearInterval(this.autoCloseInterval);
+      this.autoCloseInterval = undefined;
     }
     // 计算目标结束时间戳
-    const endTime = Date.now() + remainTime * 1000;
+    const endTime = Date.now() + effectiveRemain * 1000;
     statusStore.autoClose.enable = true;
     statusStore.autoClose.time = time;
     statusStore.autoClose.endTime = endTime;
-    statusStore.autoClose.remainTime = remainTime;
+    statusStore.autoClose.remainTime = effectiveRemain;
     // 定时器仅用于 UI 更新，实际计时基于系统时间
     this.autoCloseInterval = setInterval(() => {
+      // 兜底：开关已被关闭时立即终止旧 tick，避免误暂停歌曲
+      if (!statusStore.autoClose.enable) {
+        if (this.autoCloseInterval) {
+          clearInterval(this.autoCloseInterval);
+          this.autoCloseInterval = undefined;
+        }
+        return;
+      }
       const now = Date.now();
       const remaining = Math.max(0, Math.ceil((statusStore.autoClose.endTime - now) / 1000));
       statusStore.autoClose.remainTime = remaining;
       // 到达时间
       if (remaining <= 0) {
         clearInterval(this.autoCloseInterval);
+        this.autoCloseInterval = undefined;
         if (!statusStore.autoClose.waitSongEnd) {
           this.pause();
           statusStore.autoClose.enable = false;
@@ -1926,6 +2040,18 @@ class PlayerController {
         }
       }
     }, 1000);
+  }
+
+  /** 关闭自动关闭：清除定时器并复位状态（供开关关闭时调用）。 */
+  public stopAutoCloseTimer() {
+    const statusStore = useStatusStore();
+    if (this.autoCloseInterval) {
+      clearInterval(this.autoCloseInterval);
+      this.autoCloseInterval = undefined;
+    }
+    statusStore.autoClose.enable = false;
+    statusStore.autoClose.remainTime = statusStore.autoClose.time * 60;
+    statusStore.autoClose.endTime = 0;
   }
 
   /** 检查并执行自动关闭 */
@@ -1985,8 +2111,12 @@ class PlayerController {
     if (currentMode !== nextMode) {
       // Manager 内部用 setTimeout 推迟重排列表，这里等它真正完成后再同步，
       // 避免把「旧顺序 + 新随机开关」的错误窗口推给 Java。
-      await this.playModeManager.toggleShuffle(nextMode);
-      if (isCapacitorAndroid) void this.syncAndroidPlaybackContext();
+      const result = await this.playModeManager.toggleShuffle(nextMode);
+      // 仅当本次操作确实生效、且模式仍是本次目标（未被后续点击覆盖）时才同步 Android，
+      // 避免被取消 / 回滚的旧任务把错误的队列/模式推给原生。
+      if (result.status === "applied" && statusStore.shuffleMode === nextMode) {
+        if (isCapacitorAndroid) void this.syncAndroidPlaybackContext();
+      }
     }
   }
 

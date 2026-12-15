@@ -157,7 +157,7 @@ import { radioRecommend } from "@/api/radio";
 import { getCacheData } from "@/utils/cache";
 import { formatArtistsList, formatCoverList } from "@/utils/format";
 import { sleep } from "@/utils/helper";
-import { openSongRecognition } from "@/utils/modal";
+import { openAutoClose, openSongRecognition } from "@/utils/modal";
 import { isLogin } from "@/utils/auth";
 import SvgIcon from "@/components/Global/SvgIcon.vue";
 
@@ -472,6 +472,7 @@ const quickEntries = [
   },
   { key: "radio", label: "播客电台", icon: "Radio", tone: "radio", routeName: "radio-hot" },
   { key: "recognize", label: "听歌识曲", icon: "Music", tone: "rank", action: openSongRecognition },
+  { key: "autoClose", label: "定时关闭", icon: "TimeAuto", tone: "autoClose", action: openAutoClose },
 ] as const;
 
 const onQuickEntryClick = (entry: (typeof quickEntries)[number]) => {

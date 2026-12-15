@@ -77,11 +77,15 @@ const customTime = ref(1);
 // 是否开启
 const handleUpdate = (value: boolean) => {
   if (value) {
-    player.startAutoCloseTimer(statusStore.autoClose.time, statusStore.autoClose.remainTime);
+    // 首次打开时 remainTime 可能为 0（默认值），用完整时长兜底启动
+    const remain = statusStore.autoClose.remainTime;
+    player.startAutoCloseTimer(
+      statusStore.autoClose.time,
+      remain > 0 ? remain : statusStore.autoClose.time * 60,
+    );
   } else {
-    statusStore.autoClose.enable = false;
-    statusStore.autoClose.remainTime = statusStore.autoClose.time * 60;
-    statusStore.autoClose.endTime = 0;
+    // 关闭时必须清掉 interval，否则旧的 tick 仍会在到点时 pause() 歌曲
+    player.stopAutoCloseTimer();
   }
 };
 </script>

@@ -15,11 +15,24 @@ import * as playerIpc from "./PlayerIpc";
  * 播放模式管理器
  * 负责循环模式、随机模式的切换逻辑及状态同步
  */
+/** 一次随机模式切换的最终结果 */
+export interface ShuffleApplyResult {
+  /** applied=已生效；aborted=被更新的操作取消；rolledback=出错并已回滚 */
+  status: "applied" | "aborted" | "rolledback";
+}
+
 export class PlayModeManager {
   /**
    * 用来管理 AbortController 实例
    */
   private currentAbortController: AbortController | null = null;
+
+  /**
+   * 每次发起切换操作自增的序号。
+   * 仅当操作发起时的序号仍是当前序号（且 signal 未被 abort）才允许写状态，
+   * 避免被新点击取消的旧任务在 await 之后回写 playList / playIndex。
+   */
+  private taskGeneration = 0;
 
   /**
    * 存储当前加载消息的实例
@@ -62,15 +75,24 @@ export class PlayModeManager {
 
   /**
    * 中止之前的请求并清除 Loading 消息
-   * @returns 新的 AbortSignal
+   * @returns 新的 AbortSignal 与本次操作序号
    */
-  private resetCurrentTask(): AbortSignal {
+  private resetCurrentTask(): { signal: AbortSignal; generation: number } {
     if (this.currentAbortController) {
       this.currentAbortController.abort();
     }
     this.clearLoadingMessage();
     this.currentAbortController = new AbortController();
-    return this.currentAbortController.signal;
+    this.taskGeneration += 1;
+    return { signal: this.currentAbortController.signal, generation: this.taskGeneration };
+  }
+
+  /**
+   * 本次操作是否已被更新的操作取消（signal 被 abort 或序号已过期）。
+   * 所有 await 之后都应先判断，取消后不得再写任何播放列表 / 索引状态。
+   */
+  private isStale(signal: AbortSignal, generation: number): boolean {
+    return signal.aborted || generation !== this.taskGeneration;
   }
 
   /**
@@ -88,7 +110,7 @@ export class PlayModeManager {
   /**
    * 执行开启随机模式的操作
    */
-  private async applyShuffleOn(signal: AbortSignal) {
+  private async applyShuffleOn(signal: AbortSignal, generation: number) {
     const dataStore = useDataStore();
     const statusStore = useStatusStore();
     const musicStore = useMusicStore();
@@ -97,11 +119,13 @@ export class PlayModeManager {
     // 备份原始列表
     await dataStore.setOriginalPlayList(currentList);
 
-    if (signal.aborted) return;
+    if (this.isStale(signal, generation)) return;
 
     // 打乱列表
     const shuffled = shuffleArray(currentList);
     await dataStore.setPlayList(shuffled);
+
+    if (this.isStale(signal, generation)) return;
 
     // 修正当前播放索引
     const idx = shuffled.findIndex((s) => s.id === musicStore.playSong?.id);
@@ -113,7 +137,11 @@ export class PlayModeManager {
   /**
    * 执行开启心动模式的操作
    */
-  private async applyHeartbeatMode(signal: AbortSignal, previousMode: ShuffleModeType) {
+  private async applyHeartbeatMode(
+    signal: AbortSignal,
+    generation: number,
+    previousMode: ShuffleModeType,
+  ) {
     const statusStore = useStatusStore();
     const musicStore = useMusicStore();
     const dataStore = useDataStore();
@@ -144,6 +172,7 @@ export class PlayModeManager {
       let pid = Number(musicStore.playPlaylistId);
       if (!pid) {
         const likedPlaylist = await dataStore.getUserLikePlaylist();
+        if (this.isStale(signal, generation)) return;
         pid = likedPlaylist?.detail?.id ? Number(likedPlaylist.detail.id) : 0;
       }
       // 获取当前歌曲ID，强制转换为数字
@@ -155,6 +184,7 @@ export class PlayModeManager {
         if (Number.isNaN(parsed) || parsed <= 0) {
           // 无法解析为有效数字ID，使用喜欢列表中的随机歌曲ID
           const likePlaylist = await dataStore.getUserLikePlaylist();
+          if (this.isStale(signal, generation)) return;
           if (likePlaylist?.data && likePlaylist.data.length > 0) {
             const randomIndex = Math.floor(Math.random() * likePlaylist.data.length);
             currentSongId = likePlaylist.data[randomIndex].id as number;
@@ -169,6 +199,7 @@ export class PlayModeManager {
       } else {
         // 无效ID，使用喜欢列表中的随机歌曲ID
         const likePlaylist = await dataStore.getUserLikePlaylist();
+        if (this.isStale(signal, generation)) return;
         if (likePlaylist?.data && likePlaylist.data.length > 0) {
           const randomIndex = Math.floor(Math.random() * likePlaylist.data.length);
           currentSongId = likePlaylist.data[randomIndex].id as number;
@@ -176,8 +207,9 @@ export class PlayModeManager {
           throw new Error("无法获取有效的歌曲ID，请确保喜欢列表中有歌曲");
         }
       }
-      if (signal.aborted) return;
+      if (this.isStale(signal, generation)) return;
       const res = await heartRateList(currentSongId, pid, undefined, signal);
+      if (this.isStale(signal, generation)) return;
       if (res.code !== 200) throw new Error("获取心动模式推荐失败，请稍后重试");
       const recList = formatSongsList(res.data);
       if (!recList || recList.length === 0) {
@@ -186,7 +218,7 @@ export class PlayModeManager {
       // 备份当前播放列表
       const currentList = [...dataStore.playList];
       await dataStore.setOriginalPlayList(currentList);
-      if (signal.aborted) return;
+      if (this.isStale(signal, generation)) return;
       // 构建新的心动播放列表
       const currentSong = musicStore.playSong;
       // 过滤掉推荐列表中可能重复的当前歌曲
@@ -194,6 +226,7 @@ export class PlayModeManager {
       const finalList = [{ ...currentSong }, ...filteredRec.map((s) => ({ ...s }))];
       // 直接替换播放列表
       await dataStore.setPlayList(finalList);
+      if (this.isStale(signal, generation)) return;
       // 设置播放索引为第一首
       statusStore.playIndex = 0;
       window.$message.success("心动模式已开启");
@@ -210,7 +243,7 @@ export class PlayModeManager {
    *
    * 会恢复原始列表 和/或 清理推荐歌曲
    */
-  private async applyShuffleOff() {
+  private async applyShuffleOff(signal: AbortSignal, generation: number) {
     const dataStore = useDataStore();
     const statusStore = useStatusStore();
     const musicStore = useMusicStore();
@@ -218,13 +251,18 @@ export class PlayModeManager {
     // 恢复原始列表
     const original = await dataStore.getOriginalPlayList();
 
+    if (this.isStale(signal, generation)) return;
+
     if (original && original.length > 0) {
       await dataStore.setPlayList(original);
+      if (this.isStale(signal, generation)) return;
       const idx = original.findIndex((s) => s.id === musicStore.playSong?.id);
       statusStore.playIndex = idx !== -1 ? idx : 0;
       await dataStore.clearOriginalPlayList();
+      if (this.isStale(signal, generation)) return;
     } else {
       await dataStore.setPlayList(dataStore.playList);
+      if (this.isStale(signal, generation)) return;
     }
 
     window.$message.success("随机播放已关闭", { showIcon: false });
@@ -235,43 +273,60 @@ export class PlayModeManager {
    * @param mode 要切换到的随机模式
    * @returns 重排列表 / 恢复列表等耗时操作全部完成（或失败回滚）后 resolve，
    *          供上层（如 Android 原生队列）在最终状态就绪后再同步。
+   *          返回值区分 applied（已生效）/ aborted（被更新操作取消）/ rolledback（出错已回滚）。
    */
-  public toggleShuffle(mode: ShuffleModeType): Promise<void> {
+  public toggleShuffle(mode: ShuffleModeType): Promise<ShuffleApplyResult> {
     const statusStore = useStatusStore();
-    const signal = this.resetCurrentTask();
+    const dataStore = useDataStore();
 
     const nextMode = mode;
     const currentMode = statusStore.shuffleMode;
 
-    if (nextMode === currentMode) return Promise.resolve();
+    // 先判断同模式：此时不能 resetCurrentTask，否则会把仍在进行的同模式任务 abort 掉，
+    // 导致列表重排半途而废且没有任何新任务接手。
+    if (nextMode === currentMode) return Promise.resolve({ status: "applied" });
+
+    const { signal, generation } = this.resetCurrentTask();
 
     const previousMode = statusStore.shuffleMode;
+    // 操作前快照：异常时连同列表 / 索引 / originalPlayList 一起完整回滚
+    const snapshot = {
+      playList: [...dataStore.playList],
+      playIndex: statusStore.playIndex,
+      originalPlayList: [...dataStore.originalPlayList],
+    };
     statusStore.shuffleMode = nextMode;
     this.syncMediaPlayMode();
 
     // 将耗时的数据处理扔到 UI 图标更新后再进行，避免打乱庞大列表导致点击延迟
-    return new Promise<void>((resolve) => {
+    return new Promise<ShuffleApplyResult>((resolve) => {
       setTimeout(async () => {
-        if (signal.aborted) {
-          resolve();
+        if (this.isStale(signal, generation)) {
+          resolve({ status: "aborted" });
           return;
         }
 
         try {
           switch (nextMode) {
             case "on":
-              await this.applyShuffleOn(signal);
+              await this.applyShuffleOn(signal, generation);
               break;
             case "heartbeat":
-              await this.applyHeartbeatMode(signal, previousMode);
+              await this.applyHeartbeatMode(signal, generation, previousMode);
               break;
             default:
-              await this.applyShuffleOff();
+              await this.applyShuffleOff(signal, generation);
               break;
           }
+          // 全部耗时操作完成后再次确认：若期间被新点击取消，则本次不得上报成功
+          if (this.isStale(signal, generation)) {
+            resolve({ status: "aborted" });
+            return;
+          }
+          resolve({ status: "applied" });
         } catch (e) {
-          if (signal.aborted || axios.isCancel(e)) {
-            resolve();
+          if (this.isStale(signal, generation) || axios.isCancel(e)) {
+            resolve({ status: "aborted" });
             return;
           }
 
@@ -279,13 +334,20 @@ export class PlayModeManager {
 
           console.error("切换模式时发生错误:", e);
 
-          // 失败回滚
+          // 失败回滚：模式、列表、索引、原始列表全部复位
           statusStore.shuffleMode = previousMode;
+          try {
+            await dataStore.setPlayList(snapshot.playList);
+            await dataStore.setOriginalPlayList(snapshot.originalPlayList);
+            statusStore.playIndex = snapshot.playIndex;
+          } catch (rollbackError) {
+            console.error("切换模式回滚失败:", rollbackError);
+          }
+          this.syncMediaPlayMode();
 
           const errorMsg = (e as Error).message || "模式切换出错";
           window.$message.error(errorMsg);
-        } finally {
-          resolve();
+          resolve({ status: "rolledback" });
         }
       }, 10);
     });
