@@ -34,8 +34,8 @@ android {
         applicationId "io.github.xzhnb1672.pockettune"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 30011
-        versionName "3.0.0-rc.10"
+        versionCode 30012
+        versionName "3.0.0-rc.11"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
